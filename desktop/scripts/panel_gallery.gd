@@ -978,14 +978,10 @@ func note_finished_picture(entry: Dictionary, show_now: bool) -> void:
 	}
 	if Filter.is_video(item):
 		return
-	var shown := -1
+	# A new picture goes to the top of the grid. It never opens the big viewer
+	# by itself (the user does not want that): double-click opens one.
 	if loaded:
-		shown = _place_finished(item, show_now)
-	elif show_now:
-		_shown = [item]
-		shown = 0
-	if show_now and shown >= 0:
-		_open_viewer(shown)
+		_place_finished(item, show_now)
 	_enqueue_download(item)
 
 
