@@ -155,7 +155,7 @@ func _ready() -> void:
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	nav_box.add_child(title)
 	var desk_name := Label.new()
-	desk_name.text = "THE FORGE"
+	desk_name.text = "DESKTOP"
 	desk_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	desk_name.add_theme_color_override("font_color", Art.MUTED)
 	nav_box.add_child(desk_name)

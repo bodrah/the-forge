@@ -47,7 +47,7 @@ func _ready() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 	var sub := Label.new()
-	sub.text = "THE FORGE"
+	sub.text = "Sign in to your Forge server"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_color_override("font_color", Art.MUTED)
 	box.add_child(sub)
@@ -122,7 +122,14 @@ func _check_status() -> void:
 		_message.text = "The Forge has no login yet. The first one you enter becomes the owner."
 	elif not res.ok:
 		_message.add_theme_color_override("font_color", Art.DANGER)
-		_message.text = res.error
+		_message.text = _explain(str(res.error))
+
+
+## The app is only a remote control: say what to do when no server answers.
+static func _explain(err: String) -> String:
+	if err.begins_with("Could not reach"):
+		return err + "\nThe Forge server is not running. Start it with the \"The Forge\" icon on the desktop, wait a minute, then click Enter again."
+	return err
 
 
 func _submit_login() -> void:
@@ -153,4 +160,4 @@ func _submit_login() -> void:
 	if res.ok:
 		_message.text = "The server accepted that, but it did not set a session cookie."
 		return
-	_message.text = str(res.error)
+	_message.text = _explain(str(res.error))
