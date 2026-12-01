@@ -3,7 +3,7 @@
 
     Run this in PowerShell (no admin needed):
 
-        irm https://raw.githubusercontent.com/OWNER/the-forge/main/install.ps1 | iex
+        irm https://raw.githubusercontent.com/bodrah/the-forge/main/install.ps1 | iex
 
     Or, from a downloaded copy of this repository:
 
@@ -18,7 +18,7 @@
 
     Settings (optional environment variables):
       FORGE_DIR      where to put The Forge     (default: %USERPROFILE%\TheForge)
-      FORGE_REPO     GitHub owner/name          (default: OWNER/the-forge)
+      FORGE_REPO     GitHub owner/name          (default: bodrah/the-forge)
       FORGE_BRANCH   branch to install          (default: main)
 
     Nothing is deleted. An existing config.yaml is backed up before it changes.
@@ -27,7 +27,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is 10x faster without the bar
 
-$Repo   = if ($env:FORGE_REPO)   { $env:FORGE_REPO }   else { 'OWNER/the-forge' }
+$Repo   = if ($env:FORGE_REPO)   { $env:FORGE_REPO }   else { 'bodrah/the-forge' }
 $Branch = if ($env:FORGE_BRANCH) { $env:FORGE_BRANCH } else { 'main' }
 
 function Write-Step { param($m) Write-Host ""; Write-Host "==> " -ForegroundColor Magenta -NoNewline; Write-Host $m -ForegroundColor White }

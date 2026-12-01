@@ -52,13 +52,13 @@ It never deletes anything.
 **Windows** – in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/the-forge/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/bodrah/the-forge/main/install.ps1 | iex
 ```
 
 **Linux** – in a terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/the-forge/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 ```
 
 Prefer to read the script first? Download the repository, look at
@@ -89,13 +89,13 @@ and set `serve.host` in `server/config.yaml`. Do not open it to the public inter
 ## Desktop app
 
 The installer offers it. It downloads `ForgeDesk-windows.exe` or `ForgeDesk-linux.x86_64`
-from the [latest release](https://github.com/OWNER/the-forge/releases/latest) and adds a
+from the [latest release](https://github.com/bodrah/the-forge/releases/latest) and adds a
 menu entry. On first start, type your server address (for example `http://127.0.0.1:7860`).
 To build it yourself, see [desktop/README.md](desktop/README.md).
 
 ## Android app
 
-Get `TheForge-android.apk` from the [latest release](https://github.com/OWNER/the-forge/releases/latest)
+Get `TheForge-android.apk` from the [latest release](https://github.com/bodrah/the-forge/releases/latest)
 and install it (allow "install unknown apps" for your browser or file manager).
 On first start, type your server address. To build it yourself, see
 [android/README.md](android/README.md).

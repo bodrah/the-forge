@@ -3,7 +3,7 @@
 #
 # Run it (no root needed):
 #
-#     curl -fsSL https://raw.githubusercontent.com/OWNER/the-forge/main/install.sh | bash
+#     curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 #
 # Or, from a downloaded copy of this repository:
 #
@@ -18,13 +18,13 @@
 #
 # Settings (optional environment variables):
 #   FORGE_DIR      where to put The Forge     (default: ~/the-forge)
-#   FORGE_REPO     GitHub owner/name          (default: OWNER/the-forge)
+#   FORGE_REPO     GitHub owner/name          (default: bodrah/the-forge)
 #   FORGE_BRANCH   branch to install          (default: main)
 #
 # Nothing is deleted. An existing config.yaml is backed up before it changes.
 set -euo pipefail
 
-REPO="${FORGE_REPO:-OWNER/the-forge}"
+REPO="${FORGE_REPO:-bodrah/the-forge}"
 BRANCH="${FORGE_BRANCH:-main}"
 
 if [ -t 1 ]; then
