@@ -54,8 +54,8 @@ irm https://raw.githubusercontent.com/bodrah/the-forge/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 ```
 
-It asks only two things: press Enter to start, and which kind of pictures you want
-(realistic or anime). Then it works alone for 30 minutes or more. It:
+It asks only a few things: press Enter to start, which drive to use (Windows, default C:,
+only if the PC has more than one), and which kind of pictures you want (realistic or anime). Then it works alone for 30 minutes or more. It:
 
 1. installs Python 3.12 and git if they are missing (Windows: with winget;
    Linux: it asks for your password once, only if something is missing),

@@ -19,7 +19,7 @@
       5. Puts a "The Forge" icon on the desktop: it starts everything and
          opens the browser.
 
-    It asks only two things: press Enter to start, and which kind of pictures.
+    It asks: press Enter to start, which drive (default C:), which kind of pictures.
 
     Settings (optional environment variables):
       FORGE_DIR        where to put The Forge     (default: %USERPROFILE%\TheForge)
@@ -65,13 +65,50 @@ function New-Shortcut {
     $lnk.Save()
 }
 
-# ── 1. get the code ──────────────────────────────────────────────────────
+# ── 1. where it goes ─────────────────────────────────────────────────────
+function Select-InstallFolder {
+    if ($env:FORGE_DIR) { return $env:FORGE_DIR }
+    $userDir = [IO.Path]::Combine($env:USERPROFILE, 'TheForge')
+    $drives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady })
+
+    # A copy from an earlier run: keep using it, so running again carries on.
+    $spots = @($userDir) + @($drives | ForEach-Object { [IO.Path]::Combine($_.RootDirectory.FullName, 'TheForge') })
+    foreach ($s in $spots) {
+        if (Test-Path -LiteralPath ([IO.Path]::Combine($s, 'server', 'requirements.txt'))) { return $s }
+    }
+    if ($drives.Count -le 1) { return $userDir }
+
+    $letters = @($drives | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
+    $default = if ($letters -contains 'C') { 'C' } else { $env:SystemDrive.Substring(0, 1).ToUpper() }
+    Write-Step "Which drive should The Forge go on?"
+    Write-Host "  It needs about 20 GB (programs + one picture model). More models need more."
+    foreach ($d in $drives) {
+        $label = if ($d.VolumeLabel) { "  ($($d.VolumeLabel))" } else { '' }
+        Write-Host ("    {0}:  {1,6} GB free{2}" -f $d.Name.Substring(0, 1).ToUpper(), [math]::Round($d.AvailableFreeSpace / 1GB), $label)
+    }
+    while ($true) {
+        $pick = (Read-Host "  Drive letter [$default]").Trim().TrimEnd(':', '\').ToUpper()
+        if (-not $pick) { $pick = $default }
+        if ($letters -notcontains $pick) { Write-Warn "there is no drive $pick`: on this PC"; continue }
+        $free = ($drives | Where-Object { $_.Name.Substring(0, 1).ToUpper() -eq $pick }).AvailableFreeSpace / 1GB
+        if ($free -lt 25) {
+            Write-Warn ("only {0:N0} GB free on {1}:" -f $free, $pick)
+            if (-not (Ask-YesNo "Use it anyway?" 'n')) { continue }
+        }
+        break
+    }
+    # The Windows drive keeps the usual place in the user folder.
+    if ($pick -eq $env:SystemDrive.Substring(0, 1).ToUpper()) { return $userDir }
+    return "${pick}:\TheForge"
+}
+
+# ── 2. get the code ──────────────────────────────────────────────────────
 function Get-ForgeCode {
     if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'server\requirements.txt'))) {
         Write-Ok "using this copy: $PSScriptRoot"
         return $PSScriptRoot
     }
-    $root = if ($env:FORGE_DIR) { $env:FORGE_DIR } else { Join-Path $env:USERPROFILE 'TheForge' }
+    $root = Select-InstallFolder
     Write-Step "Getting The Forge into $root"
 
     # git makes updates easy; install it when it is missing.
@@ -87,7 +124,9 @@ function Get-ForgeCode {
 
     if (Test-Path (Join-Path $root 'server\requirements.txt')) {
         if ((Test-Path (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-            git -C $root pull --ff-only
+            # Out-Host: git's own text must go to the screen, not into the
+            # function's result (that would turn the folder path into garbage).
+            git -C $root pull --ff-only | Out-Host
             Write-Ok "updated the copy that was already there"
         } else {
             Write-Ok "a copy is already there; using it as it is"
@@ -98,7 +137,7 @@ function Get-ForgeCode {
         throw "$root exists and is not empty. Set FORGE_DIR to another folder, or empty it."
     }
     if (Get-Command git -ErrorAction SilentlyContinue) {
-        git clone --depth 1 --branch $Branch "https://github.com/$Repo.git" $root
+        git clone --depth 1 --branch $Branch "https://github.com/$Repo.git" $root | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "git clone failed." }
         Write-Ok "downloaded with git"
     } else {
@@ -106,7 +145,7 @@ function Get-ForgeCode {
         $zip = Join-Path $env:TEMP "the-forge-$Branch.zip"
         $tmp = Join-Path $env:TEMP "the-forge-unzip-$(Get-Random)"
         Invoke-WebRequest "https://github.com/$Repo/archive/refs/heads/$Branch.zip" -OutFile $zip
-        Expand-Archive $zip -DestinationPath $tmp
+        Expand-Archive $zip -DestinationPath $tmp | Out-Null
         $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
         Move-Item $inner.FullName $root
         Remove-Item $zip, $tmp -Recurse -Force -ErrorAction SilentlyContinue
