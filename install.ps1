@@ -186,6 +186,8 @@ $root = Get-ForgeCode
 $server = Join-Path $root 'server'
 
 Write-Step "Setting up"
+# pip keeps a download cache of several GB. Keep it on the chosen drive, not on C:.
+$env:PIP_CACHE_DIR = [IO.Path]::Combine($root, '.cache', 'pip')
 # A child PowerShell, so a policy that blocks scripts in this window does not block it.
 $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $server 'scripts\Install-Forge.ps1'))
 if (-not $Advanced) { $a += '-Quick' }
