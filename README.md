@@ -63,12 +63,8 @@ C:, only if the PC has more than one). Then it works alone for 20 minutes or mor
 3. installs ComfyUI with a template that fits the card (see below),
 4. puts a **The Forge** icon on the desktop.
 
-Picture models are not included. Put your model files (`.safetensors`) in
-`TheForge\ComfyUI\models\checkpoints`, or download them in The Forge: The Vault > The Grimoire > The Summoning Circle.
-
-When it is done: double-click **The Forge**. Your browser opens it. The first visit asks
-you to make your own login. To make a picture, open **Quick Conjure**, type what you want,
-and press **Conjure**.
+When it is done, follow **[After installing: first steps](#after-installing-first-steps)** below:
+start it, add your download keys, add a picture model, make your first picture.
 
 ### ComfyUI templates
 
@@ -88,7 +84,7 @@ Already have ComfyUI? The installer finds it (running or on disk) and uses it in
 
 Set these before the command (PowerShell: `$env:FORGE_ADVANCED = '1'`; Linux: `FORGE_ADVANCED=1 bash install.sh`):
 
-- `FORGE_ADVANCED=1` – every question: folders, template, VRAM mode, download keys.
+- `FORGE_ADVANCED=1` – every question: folders, template, VRAM mode.
 - `FORGE_DESKTOP=1` – also install the desktop app.
 - `FORGE_DIR` – another folder than `%USERPROFILE%\TheForge` / `~/the-forge`.
 
@@ -96,11 +92,120 @@ Prefer to read the script first? Download the repository, look at `install.ps1` 
 `install.sh`, then run it from the repository folder (`powershell -ExecutionPolicy Bypass
 -File install.ps1` or `bash install.sh`).
 
-## Start
+## After installing: first steps
 
-Double-click **The Forge** (desktop or app menu). It starts ComfyUI, then the server,
-then opens <http://127.0.0.1:7860>. By hand: `server\scripts\Start-TheForge.ps1`
-(Windows) or `server/scripts/start-the-forge.sh` (Linux).
+### 1. Start The Forge and make your login
+
+1. Double-click **The Forge** on the desktop (Linux: in the app menu).
+   It starts ComfyUI, then The Forge, then opens your browser at <http://127.0.0.1:7860>.
+   The first start can take a minute or two.
+2. The first visit says *"First entry — forge your login"*. Pick a name and a password,
+   then click **Forge my login**. This account is the owner: it can change every setting.
+
+Two small windows (ComfyUI and The Forge) wait minimized in the taskbar. Closing them
+stops The Forge. The icon starts it again.
+
+### 2. Add your download keys (CivitAI and Hugging Face)
+
+The Forge downloads models for you from two websites. Each one wants its own free key.
+The installer does not ask for them; you add them in The Forge.
+
+| Key | What it is for | Do I need it? |
+|-----|----------------|---------------|
+| **CivitAI API key** | Most picture models (checkpoints) and LoRAs come from CivitAI. | **Yes, to download from CivitAI.** Without it, most CivitAI downloads fail. |
+| **Hugging Face token** | "Gated" models on Hugging Face, for example the parts for video (LTX). | Only for gated files. Public files download without it. |
+
+**Get a CivitAI API key**
+
+1. Make a free account at <https://civitai.com>.
+2. Open <https://civitai.com/user/account>.
+3. Scroll to **API Keys**, click **Add API key**, give it any name, then copy the key.
+
+**Get a Hugging Face token**
+
+1. Make a free account at <https://huggingface.co>.
+2. Open <https://huggingface.co/settings/tokens>.
+3. Click **Create new token**, pick the type **Read**, create it, then copy the token.
+4. For a gated model: open the model's page on Hugging Face once and click
+   **Agree and access** (or similar). Without that, the token is not enough.
+
+**Put the keys into The Forge**
+
+1. In The Forge, click **Settings** (top right). This opens **The Vault**.
+2. Open **The Keyring**. Under **Keys to the Kingdom**, paste the key into **CivitAI**
+   and the token into **HuggingFace**.
+3. Click **Seal the keys**.
+
+The keys are stored only on your PC, in `server/data/download_keys.json`. They never
+go into `config.yaml`, and they never leave the PC except to talk to CivitAI or Hugging Face.
+
+### 3. Add picture models
+
+The Forge comes with no models. You need at least one **checkpoint** (the main
+picture model) before you can make anything. Check each model's license on its page.
+
+| Kind | What it does | Folder |
+|------|--------------|--------|
+| Checkpoint | The main model: it makes the picture. | `ComfyUI\models\checkpoints` |
+| LoRA | A small add-on: a style, a character, a detail. | `ComfyUI\models\loras` |
+| VAE | Turns the result into pixels (most checkpoints have one built in). | `ComfyUI\models\vae` |
+| Embedding | A saved word or style for the prompt. | `ComfyUI\models\embeddings` |
+| Upscaler | Makes pictures bigger and sharper. | `ComfyUI\models\upscale_models` |
+
+The folders are inside the folder where The Forge was installed (Windows default:
+`C:\Users\<you>\TheForge\ComfyUI\models`; Linux: `~/the-forge/ComfyUI/models`).
+If you already had ComfyUI, its own `models` folder is used.
+
+**Way A: download inside The Forge (needs the CivitAI key for CivitAI)**
+
+1. **Settings** > **The Vault** > **The Grimoire** > **The Summoning Circle**.
+2. Either paste a CivitAI model page link into **Summon by link** and click **Summon**,
+   or search: pick **Source** (CivitAI or HuggingFace), **Family** and **Type**, type a name,
+   click **Search**, then summon the one you want.
+3. Running downloads show under **Active rituals**, finished ones under **Completed rituals**.
+
+**Way B: copy the files yourself**
+
+1. Download a model file (`.safetensors`) from the model's website.
+2. Put it into the matching folder from the table above.
+3. In The Forge, click **Refresh model scan** (in The Summoning Circle), or **Refresh**
+   next to **Checkpoint** on the Quick Conjure page.
+
+**Which models fit my card?** Look at the model's base type on its page:
+
+- **SDXL-based models** (SDXL, Illustrious, Pony and similar, about 6–7 GB) work on
+  **8 GB** cards. Good first choice.
+- **SD 1.5 models** (about 2 GB) work on almost any card, even 4–6 GB.
+- **Flux** and other big models want **12 GB or more**; on 8 GB pick a small *GGUF* or *fp8* version.
+- **Video (LTX)** wants **12 GB or more**, and some parts need the Hugging Face token.
+
+### 4. Make your first picture
+
+1. Open **Quick Conjure** (top of the page).
+2. **Checkpoint**: pick your model. Not in the list? Click **Refresh**.
+3. Type what you want to see into the prompt box, in plain words.
+4. **Resolution**: 832 × 1216 (portrait) or 1216 × 832 (landscape) suits SDXL models;
+   use 512 × 768 for SD 1.5 models.
+5. **Steps** 25–30 and **CFG** 4–7 are good starting values. **Images**: how many to make.
+6. Click **✨ Conjure**. The picture appears when it is done; the **Queue** tab shows progress.
+
+All your pictures are in the **Gallery** tab, and saved as files in `server/outputs`.
+
+### 5. Problems
+
+| What you see | What to do |
+|--------------|-----------|
+| The installer stopped with a red error. | Run the same install command again. It continues where it stopped. |
+| "PyTorch could not use the graphics card", or *WinError 4551* | Windows Smart App Control blocked it. Settings > System > For developers > turn on **Developer Mode**, restart the PC, start The Forge again. Also update the graphics driver. |
+| The browser says it cannot reach `127.0.0.1:7860`. | Wait a minute after the first start, then reload. Still nothing: open the minimized "The Forge" window and read the last lines. |
+| The **Checkpoint** list is empty. | Add a model (step 3), then click **Refresh**. |
+| CivitAI downloads fail. | Add the CivitAI key (step 2). |
+| "Out of memory", or it is very slow on an 8 GB card. | Use a smaller resolution and **Images** 1. Use SDXL or SD 1.5 models, not Flux, on 8 GB. |
+
+### Start and stop by hand
+
+Start: `server\scripts\Start-TheForge.ps1` (Windows) or `server/scripts/start-the-forge.sh`
+(Linux). Stop: close the ComfyUI and The Forge windows.
 
 The server listens on this PC only (`127.0.0.1`). To use it from a phone or another PC,
 put your machines on a private network or VPN (for example [Tailscale](https://tailscale.com/))

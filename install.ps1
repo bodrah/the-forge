@@ -215,5 +215,7 @@ Write-Host "  or download them in The Forge: The Vault > The Grimoire > The Summ
 Write-Host ""
 Write-Host "  To make a picture: open " -NoNewline; Write-Host "Quick Conjure" -ForegroundColor White -NoNewline; Write-Host ", type what you want, press Conjure."
 Write-Host ""
+Write-Host "  Next steps (download keys, models, first picture):" -NoNewline; Write-Host " https://github.com/$Repo#after-installing-first-steps" -ForegroundColor White
+Write-Host ""
 Write-Info "Android app: https://github.com/$Repo/releases/latest"
 Write-Host ""

@@ -14,10 +14,10 @@
          card (scripts\comfy_setup.py: NVIDIA CUDA, AMD ROCm frozen, AMD ROCm
          current, DirectML, CPU). The card and its VRAM are found first.
       4. Writes config.yaml (model folders, ComfyUI address, VRAM size).
-      5. Asks for the optional CivitAI and Hugging Face keys (not with -Quick).
 
-    -Quick asks only what cannot be guessed: it is for people who just want it
-    to work. Nothing is overwritten without a backup.
+    It never asks for download keys: README.md explains how to set them up in
+    The Vault. -Quick asks only what cannot be guessed. Nothing is overwritten
+    without a backup.
 
     This is a plain script on purpose. A packaged .exe would need a code-signing
     certificate to avoid a SmartScreen warning. You can read every line of it.
@@ -53,8 +53,6 @@ $script:ComfyStart  = ''
 $script:ComfyModels = ''
 $script:ExtraRoots  = @()
 $script:Python      = ''
-$script:CivitaiKey  = ''
-$script:HfToken     = ''
 $script:VramGb      = 0
 $script:GpuText     = ''
 
@@ -375,23 +373,6 @@ function Resolve-ModelPaths {
     }
 }
 
-# ── 8. keys ──────────────────────────────────────────────────────────────
-function Get-Keys {
-    Write-Step "Download keys (both optional - press Enter to skip)"
-    Write-Host ""
-    Write-Host "  CivitAI" -ForegroundColor White -NoNewline
-    Write-Host " - for downloading checkpoints and LoRAs."
-    Write-Info "https://civitai.com/user/account"
-    $script:CivitaiKey = Ask "CivitAI API key" ''
-    if ($script:CivitaiKey) { Write-Ok "CivitAI key saved" } else { Write-Info "no CivitAI key - add it later in The Vault" }
-    Write-Host ""
-    Write-Host "  Hugging Face" -ForegroundColor White -NoNewline
-    Write-Host " - for gated models such as LTX video."
-    Write-Info "https://huggingface.co/settings/tokens"
-    $script:HfToken = Ask "Hugging Face token" ''
-    if ($script:HfToken) { Write-Ok "Hugging Face token saved" } else { Write-Info "no Hugging Face token - add it later in The Vault" }
-}
-
 # ── 9. install the Forge ─────────────────────────────────────────────────
 function Install-Forge {
     Write-Step "Installing The Forge"
@@ -475,13 +456,7 @@ function Write-ForgeConfig {
     [System.IO.File]::WriteAllLines($Config, $lines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Ok "config.yaml written"
 
-    # Keys go in their own file, never in config.yaml.
-    if ($script:CivitaiKey -or $script:HfToken) {
-        $keyfile = Join-Path $ForgeDir 'data\download_keys.json'
-        $json = @{ civitai_api_key = $script:CivitaiKey; hf_token = $script:HfToken } | ConvertTo-Json
-        [System.IO.File]::WriteAllText($keyfile, $json, (New-Object System.Text.UTF8Encoding($false)))
-        Write-Ok "keys written to data\download_keys.json"
-    }
+
 }
 
 # ── 11. ways to start it ─────────────────────────────────────────────────
@@ -535,7 +510,6 @@ Test-Python
 Resolve-Comfy
 Get-GpuInfo
 Resolve-ModelPaths
-if (-not $Quick) { Get-Keys }
 Install-Forge
 Write-ForgeConfig
 Write-Launcher

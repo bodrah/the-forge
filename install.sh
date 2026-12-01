@@ -191,5 +191,9 @@ printf '  Picture models are not included. Put your model files (.safetensors) i
 printf '  or download them in The Forge: The Vault > The Grimoire > The Summoning Circle.\n\n'
 printf '  To make a picture: open %sQuick Conjure%s, type what you want, press Conjure.\n\n' "$B" "$N"
 info "Or start it in a terminal: $ROOT/server/scripts/start-the-forge.sh"
+printf '  Next steps (download keys, models, first picture):
+      %shttps://github.com/%s#after-installing-first-steps%s
+
+' "$B" "$REPO" "$N"
 info "Android app: https://github.com/$REPO/releases/latest"
 printf '\n'

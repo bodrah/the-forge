@@ -11,9 +11,10 @@
 #   3. If there is none, installs one from a template that fits the graphics
 #      card (scripts/comfy_setup.py). The card and its VRAM are found first.
 #   4. Writes config.yaml (model folders, ComfyUI address, VRAM size).
-#   5. Asks for the optional CivitAI and Hugging Face keys (not with --quick).
 #
-# --quick asks only what cannot be guessed. An existing config.yaml is backed up.
+# It never asks for download keys: README.md explains how to set them up in
+# The Vault. --quick asks only what cannot be guessed. An existing config.yaml
+# is backed up.
 
 set -euo pipefail
 
@@ -337,25 +338,6 @@ gpu_info() {
     rm -f "$tmp"
 }
 
-# ── 7. keys ──────────────────────────────────────────────────────────────
-collect_keys() {
-    step "Download keys (both optional — press Enter to skip)"
-
-    say ""
-    say "  ${B}CivitAI${N} — for downloading checkpoints and LoRAs."
-    say "  Get a key here (sign in, then Add API key):"
-    say "      ${DIM}https://civitai.com/user/account${N}"
-    CIVITAI_KEY="$(ask "CivitAI API key" "")"
-    [ -n "$CIVITAI_KEY" ] && ok "CivitAI key saved" || warn "no CivitAI key — add it later in The Vault"
-
-    say ""
-    say "  ${B}Hugging Face${N} — for gated models such as LTX video."
-    say "  Make a token here (type: Read):"
-    say "      ${DIM}https://huggingface.co/settings/tokens${N}"
-    HF_TOKEN="$(ask "Hugging Face token" "")"
-    [ -n "$HF_TOKEN" ] && ok "Hugging Face token saved" || warn "no Hugging Face token — add it later in The Vault"
-}
-
 # ── 8. install the Forge ─────────────────────────────────────────────────
 install_forge() {
     step "Installing The Forge"
@@ -443,19 +425,7 @@ write_config() {
     } > "$CONFIG"
     ok "config.yaml written"
 
-    # Keys go in their own file, never in config.yaml — that way the config can
-    # be shared or pasted into a bug report without leaking anything.
-    if [ -n "${CIVITAI_KEY:-}" ] || [ -n "${HF_TOKEN:-}" ]; then
-        local keyfile="$FORGE_DIR/data/download_keys.json"
-        {
-            echo "{"
-            echo "  \"civitai_api_key\": \"${CIVITAI_KEY:-}\","
-            echo "  \"hf_token\": \"${HF_TOKEN:-}\""
-            echo "}"
-        } > "$keyfile"
-        chmod 600 "$keyfile"
-        ok "keys written to data/download_keys.json (readable only by you)"
-    fi
+
 }
 
 # ── 10. a way to start it ────────────────────────────────────────────────
@@ -521,7 +491,6 @@ main() {
     sort_out_comfy
     gpu_info
     resolve_model_paths
-    [ "$QUICK" = "1" ] || collect_keys
     install_forge
     write_config
     write_launcher
