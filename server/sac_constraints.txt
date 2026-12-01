@@ -1,0 +1,18 @@
+# SAC-safe dependency constraints — applied to EVERY pip install the Forge
+# installer performs (pip -c binds transitive dependencies too).
+#
+# Why: Windows 11 Smart App Control blocks unsigned compiled binaries that
+# have no install-base reputation. Niche compiled builds (mypyc .pyds, dev
+# wheels) get cloud-blocked out of nowhere and the app dies with
+# "WinError 4551" and no explanation. Nothing we ship may depend on one.
+#
+# Rules for adding here:
+#   - pin any package that ships mypyc/niche-compiled builds to its
+#     pure-Python version
+#   - mainstream compiled wheels (torch official, Pillow, pydantic-core,
+#     numpy) are fine: their reputation is global
+#   - torch GPU flavor is the USER's setup, never constrained here
+
+# chardet >=6 is mypyc-compiled (unsigned .pyd per module); 5.2.0 is the
+# classic pure-Python build with the same detect() API.
+chardet==5.2.0

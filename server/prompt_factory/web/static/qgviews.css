@@ -1,0 +1,36 @@
+/* Quick Conjure box views: tabs, banner, small queue (see qgPaintBoxViews in app.js) */
+.qg-bv-strip { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.6rem 0 0; }
+.qg-bv-tab {
+  border: 1px solid var(--border, #2a2f3a);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  border-radius: 0.6rem 0.6rem 0 0;
+  padding: 0.5rem 0.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+}
+.qg-bv-tab small { display: block; font-weight: 400; opacity: 0.8; font-size: 0.75rem; margin-top: 0.1rem; }
+.qg-bv-tab.on { background: #6d28d9; border-color: #a78bfa; color: #fff; }
+.qg-bv-banner {
+  border: 2px solid #a78bfa;
+  background: rgba(139, 92, 246, 0.14);
+  border-radius: 0 0.6rem 0.6rem 0.6rem;
+  padding: 0.55rem 0.9rem;
+  margin: 0 0 0.7rem;
+}
+.qg-pill {
+  display: inline-block;
+  border-radius: 1rem;
+  padding: 0.05rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-left: 0.3rem;
+}
+.qg-pill-x { background: #4c1d95; color: #ede9fe; }
+
+/* Jail: tick boxes on queue rows */
+.queue-row input.q-sel { margin: 0 .35rem 0 0; vertical-align: middle; cursor: pointer; }
+.queue-row .q-id { white-space: nowrap; }
+#tab-jail .queue-control button:disabled { opacity: .5; }

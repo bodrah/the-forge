@@ -1,0 +1,283 @@
+# Scene taxonomy for LLM evolve guidance (alternative images).
+# rating: sfw | nsfw | both  — when global mode is sfw, nsfw-only cats are hidden.
+
+version: 1
+description: Generic categories + subcategories for pose/action/setting guidance
+
+categories:
+  - id: locations
+    label: Locations
+    rating: both
+    field_hint: setting
+    subcategories:
+      - Beach
+      - Pool
+      - Bar
+      - Waterpark
+      - Bedroom
+      - Hotel suite
+      - Office
+      - Luxury office
+      - Waiting room
+      - Corridor / hallway
+      - Penthouse
+      - Private study
+      - Library
+      - Kitchen
+      - Bathroom
+      - Shower
+      - Living room
+      - Restaurant
+      - Cafe
+      - Park
+      - Street at night
+      - Car interior
+      - Elevator
+      - Rooftop
+      - Spa / hot spring
+      - Gym
+      - Nightclub
+      - BDSM dungeon
+      - Strip club
+      - Private club
+      - Warehouse
+      - Alley
+      - Balcony
+      - Garden
+      - Beach house
+      - Yacht
+
+  - id: actions_sfw
+    label: Actions (SFW)
+    rating: sfw
+    field_hint: action
+    subcategories:
+      - Eating
+      - Drinking coffee
+      - Bowling
+      - Walking together
+      - Sitting in park
+      - Reading a book
+      - Working at desk
+      - Looking out window
+      - Waiting nervously
+      - Fidgeting with sleeves
+      - Holding a folder
+      - Opening a door
+      - Climbing stairs
+      - Shopping
+      - Cooking
+      - Dancing (casual)
+      - Stretching
+      - Posing for photo
+      - Sitting on bench
+      - Talking on phone
+      - Adjusting glasses
+      - Tying shoes
+      - Carrying bags
+      - Waving hello
+      - Looking over shoulder
+      - Kneeling to pick something up
+      - Leaning on railing
+      - Sitting on bed edge (clothed)
+      - Watching TV
+      - Playing board game
+
+  - id: actions_nsfw
+    label: Actions (NSFW)
+    rating: nsfw
+    field_hint: action
+    subcategories:
+      # Core positions
+      - Missionary
+      - Doggy style
+      - Cowgirl
+      - Reverse cowgirl
+      - Prone bone
+      - Spooning
+      - Lotus
+      - Standing carry
+      - Against wall
+      - From behind standing
+      - Bent over desk
+      - Bent over bed
+      - Bent over railing
+      - On knees
+      - Mating press
+      - Full nelson
+      - Amazon position
+      - Sideways
+      - "69"
+      # Oral / manual
+      - Oral
+      - Blowjob
+      - Deepthroat
+      - Facefuck
+      - Cunnilingus
+      - Handjob
+      - Footjob
+      - Paizuri / titfuck
+      - Facesitting
+      - Rimjob
+      # Intensity / kink
+      - Fingering
+      - Toy play
+      - Anal
+      - Double penetration
+      - Bound / restrained
+      - Blindfolded play
+      - Impact play
+      - Collar and leash
+      - Choking (play)
+      - Spanking
+      - Rope bondage
+      - Pet play
+      # Cum / finish
+      - Creampie
+      - Creampie aftermath
+      - Cum on body
+      - Cum on face
+      - Cum in mouth
+      - Facial
+      # Soft / transition
+      - Making out heavy
+      - Undressing partner
+      - Grinding clothed
+      - Dry humping
+      - Teasing strip
+      - Aftercare cuddle
+      - Post-sex embrace
+
+  - id: outfits_sfw
+    label: Outfits (SFW)
+    rating: sfw
+    field_hint: outfit
+    subcategories:
+      - Office dress
+      - Blouse and pencil skirt
+      - Business suit
+      - Casual sweater and skirt
+      - Evening gown
+      - Coat and heels
+      - Silk blouse
+      - Jeans and tee
+      - Summer dress
+      - Swimsuit (modest)
+      - Sportswear
+      - Pajamas
+      - School uniform (adult)
+      - Maid uniform (modest)
+      - Cocktail dress
+      - Raincoat
+      - Knit cardigan
+      - Formal gown
+
+  - id: outfits_nsfw
+    label: Outfits (NSFW)
+    rating: nsfw
+    field_hint: outfit
+    subcategories:
+      - Lingerie
+      - Micro bikini
+      - Bodystocking
+      - Open blouse
+      - Skirt lifted
+      - Nude
+      - Partially undressed
+      - Bondage harness
+      - Collar only
+      - Transparent dress
+      - Latex outfit
+      - Fishnets
+      - Babydoll
+      - Garter belt
+      - Office clothes disheveled
+      - Towel only
+      - Shirt only
+      - Kneesocks and nothing else
+
+  - id: poses
+    label: Poses
+    rating: both
+    field_hint: pose
+    subcategories:
+      - Looking over shoulder
+      - Three-quarter view
+      - From behind looking back
+      - Sitting knees together
+      - Close-up face
+      - Standing by window
+      - Kneeling
+      - Leaning on desk
+      - Walking
+      - Lying on bed
+      - Sitting on lap
+      - Arms raised
+      - Hands behind back
+      - Arching back
+      - Spread legs
+      - On all fours
+      - Bent over
+      - Side view
+      - Low angle looking up
+      - High angle looking down
+
+  - id: lighting
+    label: Lighting / mood
+    rating: both
+    field_hint: lighting
+    subcategories:
+      - Soft lamp light
+      - Neon night
+      - Moonlight
+      - Fireplace glow
+      - Harsh fluorescent
+      - Golden hour
+      - Candlelight
+      - Rim light
+      - Volumetric god rays
+      - Dark shadowy
+      - Club strobes
+      - Bathroom steam light
+      - Window light rain
+      - Single desk lamp
+
+  - id: camera
+    label: Camera
+    rating: both
+    field_hint: camera
+    subcategories:
+      - Portrait
+      - Medium shot
+      - Medium close-up
+      - Cowboy shot
+      - Full body
+      - Dutch angle
+      - High angle
+      - Low angle
+      - Over-the-shoulder
+      - POV
+      - From below
+      - Extreme close-up
+      - Wide establishing
+
+  - id: power_dynamic
+    label: Power / tone
+    rating: both
+    field_hint: extra_tags
+    subcategories:
+      - Shy subordinate
+      - Nervous
+      - Timid
+      - Hesitant
+      - Professional tension
+      - After hours office
+      - Secret meeting
+      - Dominant partner
+      - Submissive partner
+      - Teasing
+      - Embarrassed
+      - Eager
+      - Reluctant
+      - Tender
+      - Rough

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><defs>
+<linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+  <stop offset="0" stop-color="#ff7a2f"/><stop offset="0.55" stop-color="#ffc94a"/><stop offset="1" stop-color="#fff3c4"/>
+</linearGradient>
+<linearGradient id="flameV" x1="0" y1="1" x2="0" y2="0">
+  <stop offset="0" stop-color="#5b3a9e"/><stop offset="0.6" stop-color="#8b5cf6"/><stop offset="1" stop-color="#c4a8ff"/>
+</linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#8a83a6"/><stop offset="0.45" stop-color="#4a4560"/><stop offset="1" stop-color="#2b2738"/>
+</linearGradient>
+<linearGradient id="bone" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#c9c0a8"/>
+</linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#ffe28a"/><stop offset="1" stop-color="#d9902a"/>
+</linearGradient>
+<linearGradient id="bgv" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#2a1a4a"/><stop offset="1" stop-color="#0b0714"/>
+</linearGradient>
+<radialGradient id="glowEmber" cx="0.5" cy="0.5" r="0.5">
+  <stop offset="0" stop-color="#ffc94a" stop-opacity="0.85"/><stop offset="0.45" stop-color="#ff7a2f" stop-opacity="0.35"/><stop offset="1" stop-color="#ff7a2f" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="glowViolet" cx="0.5" cy="0.5" r="0.5">
+  <stop offset="0" stop-color="#c4a8ff" stop-opacity="0.7"/><stop offset="0.5" stop-color="#8b5cf6" stop-opacity="0.25"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="glowGreen" cx="0.5" cy="0.5" r="0.5">
+  <stop offset="0" stop-color="#9ae62b" stop-opacity="0.75"/><stop offset="0.5" stop-color="#9ae62b" stop-opacity="0.2"/><stop offset="1" stop-color="#9ae62b" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="orb" cx="0.38" cy="0.32" r="0.75">
+  <stop offset="0" stop-color="#f3ecff"/><stop offset="0.25" stop-color="#c4a8ff"/><stop offset="0.7" stop-color="#8b5cf6"/><stop offset="1" stop-color="#5b3a9e"/>
+</radialGradient>
+</defs><circle cx="256" cy="260" r="230" fill="url(#glowViolet)"/><path d="M256,120 L256,290" stroke="#c4a8ff" stroke-width="12" opacity="0.8"/><path d="M120,330 L256,290" stroke="#c4a8ff" stroke-width="12" opacity="0.8"/><path d="M392,330 L256,290" stroke="#c4a8ff" stroke-width="12" opacity="0.8"/><path d="M256,120 L120,330" stroke="#c4a8ff" stroke-width="12" opacity="0.8"/><path d="M256,120 L392,330" stroke="#c4a8ff" stroke-width="12" opacity="0.8"/><rect x="202" y="80" width="108" height="80" rx="14" fill="url(#steel)"/><rect x="216" y="94" width="80" height="44" rx="6" fill="#0b0714"/><circle cx="284" cy="150" r="5" fill="#9ae62b"/><rect x="66" y="290" width="108" height="80" rx="14" fill="url(#steel)"/><rect x="80" y="304" width="80" height="44" rx="6" fill="#0b0714"/><circle cx="148" cy="360" r="5" fill="#9ae62b"/><rect x="338" y="290" width="108" height="80" rx="14" fill="url(#steel)"/><rect x="352" y="304" width="80" height="44" rx="6" fill="#0b0714"/><circle cx="420" cy="360" r="5" fill="#9ae62b"/><circle cx="256" cy="290" r="30" fill="url(#orb)"/></svg>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sampled from the icon artwork so the launcher mask cuts into a matching
+         colour instead of a visible seam. -->
+    <color name="ic_launcher_background">#0B0419</color>
+</resources>

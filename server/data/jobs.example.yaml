@@ -1,0 +1,26 @@
+# Minimal jobs template — expanded by Evolve / WebUI.
+# build copies to jobs.yaml if missing.
+- id: j01
+  seed_base: 1000
+  mutable:
+    pose: standing
+    action: looking_at_viewer
+    outfit: casual_clothes
+    setting: simple_background
+    lighting: soft_lighting
+    camera: medium_shot
+    nsfw_level: sfw
+    extra_tags: ""
+  ai_extras: []
+- id: j02
+  seed_base: 2000
+  mutable:
+    pose: sitting
+    action: smile
+    outfit: dress
+    setting: outdoor
+    lighting: natural_lighting
+    camera: upper_body
+    nsfw_level: sfw
+    extra_tags: ""
+  ai_extras: []

@@ -1,0 +1,46 @@
+{
+  "_help": "The Forge: Quick Conjure import file. Every entry in 'jobs' becomes its OWN job. Only 'prompt' is required. A field left out uses the Forge page's setting. 'defaults' sets a value once for every job; a job can override it. loras: [] means no LoRA for that job. Delete this _help line if you like; the Forge ignores it.",
+  "defaults": {
+    "checkpoint": "krea_2_anime_v1.4_fp8.safetensors",
+    "loras": [
+      { "name": "gothgirlface-krea-2-base-epoch-10", "weight": 1 }
+    ],
+    "character": "MyCharacter",
+    "negative": "lowres, blurry, watermark",
+    "size": "896x1152",
+    "steps": 8,
+    "cfg": 1,
+    "count": 1,
+    "face_redraw": false,
+    "face_strength": 0.45,
+    "face_prompt": "",
+    "face_model": ""
+  },
+  "jobs": [
+    {
+      "prompt": "FIRST PROMPT: write the whole prompt here, on one line"
+    },
+    {
+      "prompt": "SECOND PROMPT with its own settings: 3 pictures, a fixed seed, a different LoRA at 0.7",
+      "count": 3,
+      "seed": 12345,
+      "loras": [
+        { "name": "another-lora-name", "weight": 0.7 }
+      ]
+    },
+    {
+      "prompt": "THIRD PROMPT: no LoRA at all, saved in another character folder, different size",
+      "loras": [],
+      "character": "OtherFolder",
+      "size": "832x1216"
+    },
+    {
+      "prompt": "FOURTH PROMPT: a different model, with face repaint",
+      "checkpoint": "another_model_fp8.safetensors",
+      "cfg": 4,
+      "steps": 28,
+      "face_redraw": true,
+      "face_strength": 0.4
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Extras for working ON Forge, not for running it.
+# Kept out of requirements.txt so a normal install stays lean.
+#
+#   python -m pip install -r requirements-dev.txt
+#   python -m pytest
+
+pytest>=8.0

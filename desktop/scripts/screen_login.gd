@@ -1,0 +1,156 @@
+extends Control
+
+const Art = preload("res://scripts/forge_art.gd")
+
+signal logged_in
+
+var _setup := false
+var _user: LineEdit
+var _password: LineEdit
+var _url: LineEdit
+var _remember: CheckBox
+var _submit: Button
+var _message: Label
+var _load_bar: ProgressBar
+var _waiting := false
+
+
+func _ready() -> void:
+	var bg := ColorRect.new()
+	bg.color = Art.BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+	add_child(Art.hero_band(0.7))
+	var dim := ColorRect.new()
+	dim.color = Color(0.043, 0.027, 0.078, 0.28)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(480, 0)
+	center.add_child(card)
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 26)
+	pad.add_theme_constant_override("margin_right", 26)
+	pad.add_theme_constant_override("margin_top", 18)
+	pad.add_theme_constant_override("margin_bottom", 20)
+	card.add_child(pad)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	pad.add_child(box)
+	box.add_child(Art.mascot(Vector2(210, 168)))
+	var title := Art.heading("THE FORGE", 26)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var sub := Label.new()
+	sub.text = "THE FORGE"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_color_override("font_color", Art.MUTED)
+	box.add_child(sub)
+	box.add_child(Art.acid_rule())
+	_url = _field(box, "Server", ForgeApi.base_url)
+	_user = _field(box, "Username", "")
+	_password = _field(box, "Password", "")
+	_password.secret = true
+	_password.text_submitted.connect(func(_t): _submit_login())
+	_remember = CheckBox.new()
+	_remember.text = "Remember this login on this computer"
+	_remember.button_pressed = ForgeApi.remember
+	box.add_child(_remember)
+	_submit = Button.new()
+	_submit.text = "Enter"
+	_submit.pressed.connect(_submit_login)
+	box.add_child(_submit)
+	_load_bar = ProgressBar.new()
+	_load_bar.min_value = 0
+	_load_bar.max_value = 100
+	_load_bar.value = 0
+	_load_bar.show_percentage = false
+	_load_bar.custom_minimum_size = Vector2(0, 14)
+	_load_bar.visible = false
+	box.add_child(_load_bar)
+	_message = Label.new()
+	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_message.add_theme_color_override("font_color", Art.DANGER)
+	box.add_child(_message)
+	_check_status()
+
+
+func _process(delta: float) -> void:
+	if _waiting:
+		_load_bar.value = fmod(_load_bar.value + delta * 50.0, 100.0)
+
+
+func _set_waiting(on: bool, text: String) -> void:
+	_waiting = on
+	_load_bar.visible = on
+	if on:
+		_message.text = text
+		_message.add_theme_color_override("font_color", Art.SKULL)
+	elif text == "":
+		_message.text = ""
+
+
+func _field(parent: Node, label_text: String, value: String) -> LineEdit:
+	var label := Label.new()
+	label.text = label_text
+	parent.add_child(label)
+	var edit := LineEdit.new()
+	edit.text = value
+	edit.custom_minimum_size = Vector2(0, 36)
+	parent.add_child(edit)
+	return edit
+
+
+func _check_status() -> void:
+	_set_waiting(true, "Checking the server…")
+	var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status")
+	if not is_inside_tree():
+		return
+	if res.ok and bool(res.json.get("authenticated", false)):
+		logged_in.emit()
+		return
+	_set_waiting(false, "")
+	if res.ok and not bool(res.json.get("has_credentials", true)):
+		_setup = true
+		_submit.text = "Create the first login"
+		_message.add_theme_color_override("font_color", Art.SKULL)
+		_message.text = "The Forge has no login yet. The first one you enter becomes the owner."
+	elif not res.ok:
+		_message.add_theme_color_override("font_color", Art.DANGER)
+		_message.text = res.error
+
+
+func _submit_login() -> void:
+	var username := _user.text.strip_edges()
+	var password := _password.text
+	if username == "" or password == "":
+		_message.text = "Username and password are both required."
+		return
+	_submit.disabled = true
+	_set_waiting(true, "Checking…")
+	ForgeApi.base_url = ForgeApi.normalize_url(_url.text)
+	ForgeApi.remember = _remember.button_pressed
+	ForgeApi.save_settings()
+	var path := "/api/auth/setup" if _setup else "/api/auth/login"
+	var res: Dictionary = await ForgeApi.request("POST", path, {
+		"username": username,
+		"password": password,
+		"remember": _remember.button_pressed,
+	})
+	if not is_inside_tree():
+		return
+	_submit.disabled = false
+	if res.ok and ForgeApi.has_session():
+		logged_in.emit()
+		return
+	_set_waiting(false, "")
+	_message.add_theme_color_override("font_color", Art.DANGER)
+	if res.ok:
+		_message.text = "The server accepted that, but it did not set a session cookie."
+		return
+	_message.text = str(res.error)

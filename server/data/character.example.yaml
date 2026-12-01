@@ -1,0 +1,13 @@
+# Starter character pack — build.bat/build.sh copies to character.yaml if missing.
+# Edit in WebUI Character tab, then Lock before Generate.
+state: editable
+revision: 1
+display_name: MyCharacter
+enhancers: embedding:Lazy\lazypos, embedding:WaiIL25PosC, <lora:illustrious\Anime_Detailer.safetensors:0.7>, <lora:illustrious\eye_focus_illus.safetensors:0.9>, <lora:illustrious\Hyperrealistic_illustrious.safetensors:0.8>, Hyperrealistic, eye_focus
+quality: masterpiece, best_quality, ultra-detailed, highres, absurdres
+character: 1girl, solo, female_focus
+eyes: detailed_eyes
+hair: long_hair
+face: beautiful_face
+negative_base: lowres, bad anatomy, bad hands, text, error, missing fingers, worst quality, low quality, blurry, watermark
+deny_tags: []

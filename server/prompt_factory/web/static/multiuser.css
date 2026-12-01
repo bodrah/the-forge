@@ -1,0 +1,143 @@
+/* Multi-user layer: account chip, view-as bar, Shared tab, share dialog, People pane. */
+
+.mu-who { position: relative; display: inline-block; margin-left: .5rem; }
+.mu-who-btn { white-space: nowrap; }
+.mu-menu {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; min-width: 12rem;
+  background: var(--panel, #1b1426); border: 1px solid var(--border, #3a2d52);
+  border-radius: 8px; padding: .3rem; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.mu-menu[hidden] { display: none; }
+/* Parked on <body> by the script: header.top is overflow:hidden, so a menu
+   left inside it is cut off at the header edge and looks like it has slid
+   behind the tab strip. Fixed, and above the sticky header stack (z 500). */
+.mu-menu-float { position: fixed; top: 0; left: 0; right: auto; z-index: 600; }
+.mu-menu button { display: block; width: 100%; text-align: left; margin: 0; }
+
+.mu-role {
+  font-size: .68rem; text-transform: uppercase; letter-spacing: .06em;
+  padding: .05rem .35rem; border-radius: 999px; border: 1px solid var(--border, #3a2d52);
+  opacity: .9;
+}
+.mu-role-owner { border-color: #c9a227; color: #e6c34f; }
+
+.mu-viewas {
+  display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center;
+  padding: .35rem 1rem; font-size: .85rem;
+  background: rgba(139, 92, 246, .10); border-bottom: 1px solid var(--border, #3a2d52);
+}
+.mu-viewas.on { background: rgba(230, 160, 40, .18); border-bottom-color: #c9a227; }
+.mu-viewas-note { font-weight: 600; }
+
+/* tab badge: new things shared with me */
+.tabs button.mu-badged::after {
+  content: attr(data-badge); margin-left: .35rem; padding: 0 .4rem;
+  border-radius: 999px; background: #c0392b; color: #fff; font-size: .7rem;
+}
+
+.mu-busy { margin: 0 0 .5rem; }
+.mu-busy:empty { display: none; }
+
+/* Shared tab */
+.mu-sh-cols { display: grid; grid-template-columns: 1fr; gap: 1.5rem; }
+@media (min-width: 1100px) { .mu-sh-cols { grid-template-columns: 1fr 1fr; } }
+.mu-count { opacity: .7; font-weight: 400; }
+.mu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; }
+.mu-card {
+  margin: 0; border: 1px solid var(--border, #3a2d52); border-radius: 8px; overflow: hidden;
+  background: var(--panel, #1b1426); cursor: zoom-in; position: relative;
+}
+.mu-card.gone { cursor: default; opacity: .6; }
+.mu-card img, .mu-card video { width: 100%; height: 190px; object-fit: cover; display: block; }
+.mu-gone { height: 190px; display: grid; place-items: center; font-size: .8rem; opacity: .7; }
+.mu-card figcaption { padding: .35rem .5rem; font-size: .78rem; display: flex; flex-direction: column; gap: .1rem; }
+.mu-card figcaption span { opacity: .65; }
+.mu-card figcaption em { opacity: .85; }
+.mu-unshare { margin: 0 .5rem .5rem; font-size: .75rem; }
+
+/* big viewer */
+.mu-viewer {
+  position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .82);
+  display: grid; place-items: center; padding: 1rem;
+}
+.mu-viewer-box {
+  position: relative; display: flex; flex-wrap: wrap; gap: 1rem; max-width: min(96vw, 1200px);
+  max-height: 94vh; overflow: auto; background: var(--panel, #1b1426);
+  border: 1px solid var(--border, #3a2d52); border-radius: 10px; padding: 1rem;
+}
+.mu-viewer-media { flex: 1 1 420px; min-width: 0; text-align: center; }
+.mu-viewer-media img, .mu-viewer-media video {
+  max-width: 100%; max-height: calc(94vh - 3rem); object-fit: contain; border-radius: 6px;
+}
+.mu-viewer-side { flex: 1 1 260px; min-width: 240px; max-width: 380px; }
+/* Side by side: the box itself does not scroll. The picture never needs to
+   (it is sized to fit), and the prompt column scrolls on its own, so a long
+   negative prompt is reachable to the last word instead of being cut at the
+   box edge. Stacked on a narrow screen the box scrolls as one page. */
+@media (min-width: 801px) {
+  .mu-viewer-box { overflow: hidden; align-items: flex-start; }
+  .mu-viewer-media { max-height: calc(94vh - 2rem); overflow: auto; }
+  .mu-viewer-side { max-height: calc(94vh - 2rem); overflow: auto; padding-right: .3rem; }
+}
+.mu-meta div { margin-bottom: .3rem; overflow-wrap: anywhere; }
+.mu-viewer-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
+.mu-x { position: absolute; top: .4rem; right: .5rem; z-index: 1; }
+a.mu-btn, button.mu-btn {
+  display: inline-block; padding: .4rem .7rem; border: 1px solid var(--border, #3a2d52);
+  border-radius: 6px; text-decoration: none; color: inherit; background: transparent; cursor: pointer;
+}
+
+/* share dialog */
+.mu-dialog {
+  position: fixed; inset: 0; z-index: 210; background: rgba(0, 0, 0, .65);
+  display: grid; place-items: center; padding: 1rem;
+}
+.mu-dialog-box {
+  width: min(94vw, 440px); background: var(--panel, #1b1426);
+  border: 1px solid var(--border, #3a2d52); border-radius: 10px; padding: 1rem;
+  display: flex; flex-direction: column; gap: .5rem;
+}
+.mu-dialog-box h3 { margin: 0 0 .3rem; }
+.mu-radio { display: flex; gap: .4rem; align-items: center; }
+.mu-pick { display: flex; flex-wrap: wrap; gap: .3rem .9rem; padding: .3rem .3rem .3rem 1.4rem; max-height: 9rem; overflow: auto; }
+.mu-field { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; }
+.mu-dialog-actions { display: flex; gap: .5rem; margin-top: .4rem; }
+
+/* People pane */
+.mu-person { border: 1px solid var(--border, #3a2d52); border-radius: 8px; padding: .5rem .7rem; margin-bottom: .6rem; }
+.mu-person.off { opacity: .55; }
+.mu-person-top { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.mu-feats { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .45rem; align-items: center; }
+.mu-add { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+/* Fail closed. index.html ships every tab and owner control VISIBLE and the
+   script hides what the account may not have; if it cannot reach the server
+   it sets data-role="unknown" (see lockDown in multiuser.js). This keeps the
+   owner UI off the page even if that script is bypassed or errors first. */
+body[data-role="unknown"] nav.tabs button,
+body[data-role="unknown"] #btnRestartPf,
+body[data-role="unknown"] #btnRestartComfy,
+body[data-role="unknown"] #btnScan,
+body[data-role="unknown"] #btnLlmStart,
+body[data-role="unknown"] #btnLlmStop,
+body[data-role="unknown"] #btnUsersHdr,
+body[data-role="unknown"] #railPeople,
+body[data-role="unknown"] #quickBar,
+body[data-role="unknown"] main { display: none !important; }
+
+.mu-offline {
+  position: fixed; left: 50%; top: 2.5rem; transform: translateX(-50%); z-index: 900;
+  max-width: min(92vw, 34rem); padding: .9rem 1.1rem; text-align: center; line-height: 1.5;
+  background: var(--panel, #1b1426); border: 1px solid #c0392b; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+.mu-offline button { margin-left: .35rem; }
+
+/* things a normal user never gets */
+body[data-role="user"] .owner-only { display: none !important; }
+
+/* Inside the header status strip: same line as the account chip, no full-width bar. */
+.mu-viewas-inline { padding: 0; background: none; border: 0; font-size: inherit; gap: .5rem .75rem; flex-wrap: nowrap; white-space: nowrap; }
+.mu-viewas-inline.on { padding: .1rem .5rem; border: 1px solid #c9a227; border-radius: 6px; }
+.mu-viewas-inline label { margin: 0; display: inline-flex; align-items: center; gap: .3rem; }
+header.top .status { flex-wrap: wrap; max-width: 100%; }

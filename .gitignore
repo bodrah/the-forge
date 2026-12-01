@@ -1,0 +1,76 @@
+# ── secrets: never commit ─────────────────────────────────────────────────
+.env
+.env.*
+*.jks
+*.keystore
+android/keystore.properties
+server/config.yaml
+server/config.yaml.*
+server/data/download_keys.json
+server/data/auth.json*
+server/data/api_keys.json
+server/.civitai_key
+
+# ── your own data (made when the server runs) ─────────────────────────────
+server/data/*
+!server/data/character.example.yaml
+!server/data/jobs.example.yaml
+!server/data/scene_guidance.yaml
+!server/data/scene_taxonomy.yaml
+!server/data/tag_lists/
+server/outputs/
+server/models/
+server/forge-cache/
+server/service-logs/
+server/extra_model_paths.yaml
+server/start-forge.cmd
+server/start-forge.sh
+server/bin/*
+!server/bin/.gitkeep
+server/prompt_factory/web/static/apk/*
+!server/prompt_factory/web/static/apk/.gitkeep
+server/prompt_factory/web/static/updates/manifest.json
+server/ComfyUI/
+server/ComfyUI_windows_portable/
+server/ComfyUI_linux/
+desktop-app/
+
+# ── Python ────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ── Godot ─────────────────────────────────────────────────────────────────
+.godot/
+desktop/build/
+*.translation
+art/render/.godot/
+
+# ── Android ───────────────────────────────────────────────────────────────
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+
+# ── release files (attach to a GitHub release, do not commit) ─────────────
+dist/
+release/
+
+# ── OS / editors ──────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.log
+*.bak
+*.bak-*

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>The Forge — Enter</title>
+    <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="theme-color" content="#8b5cf6" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="/static/img/pwa/icon-180.png" />
+  <link rel="icon" type="image/png" href="/static/img/favicon.png" />
+  <link rel="stylesheet" href="/static/login.css?v=1" />
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="login-card">
+      <img class="login-chibi" src="/static/img/mascot_laugh.webp"
+           onerror="this.src='/static/img/mascot_idle.webp'" alt="The Forge" />
+      <h1 class="login-title">THE FORGE</h1>
+      <p class="login-sub" id="loginSub">Speak the words, or be cast out.</p>
+
+      <form id="loginForm" autocomplete="on">
+        <label class="login-field">Username
+          <input id="fUser" name="username" autocomplete="username" autofocus />
+        </label>
+        <label class="login-field">Password
+          <input id="fPass" name="password" type="password" autocomplete="current-password" />
+        </label>
+        <label class="login-remember">
+          <input id="fRemember" type="checkbox" checked /> Remember me on this device
+        </label>
+        <button type="submit" id="fSubmit" class="login-btn">⚡ Enter the Forge</button>
+        <div class="login-msg" id="loginMsg"></div>
+      </form>
+    </div>
+    <div class="login-fog"></div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let setupMode = false;
+    async function boot() {
+      try {
+        const r = await fetch("/api/auth/status").then((x) => x.json());
+        if (r.authenticated) { location.href = "/"; return; }
+        setupMode = !r.has_credentials;
+        if (setupMode) {
+          $("#loginSub").textContent = "First entry — forge your login. Guard it well.";
+          $("#fSubmit").textContent = "💀 Forge my login";
+          $("#fPass").setAttribute("autocomplete", "new-password");
+        }
+      } catch (_) {}
+    }
+    boot();
+    $("#loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = $("#loginMsg");
+      msg.textContent = "";
+      const body = {
+        username: $("#fUser").value.trim(),
+        password: $("#fPass").value,
+        remember: $("#fRemember").checked,
+      };
+      if (!body.username || !body.password) { msg.textContent = "Both fields, minion."; return; }
+      $("#fSubmit").disabled = true;
+      try {
+        const res = await fetch(setupMode ? "/api/auth/setup" : "/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) { location.href = "/"; return; }
+        const err = await res.json().catch(() => ({}));
+        msg.textContent = err.detail || err.error || "Rejected.";
+      } catch (e2) {
+        msg.textContent = "Error: " + e2.message;
+      }
+      $("#fSubmit").disabled = false;
+    });
+  </script>
+</body>
+</html>

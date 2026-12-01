@@ -1,0 +1,77 @@
+/* The Forge — login screen. Self-contained (login page loads no app.css). */
+:root {
+  --bg: #0b0714; --panel: #150e26; --panel-2: #1d1435;
+  --border: #2e2048; --border-lit: #4a2f7a;
+  --text: #ece6d9; --muted: #9a8fb5;
+  --accent: #8b5cf6; --accent-dim: #5b3aa6;
+  --ok: #9ae62b; --warn: #f0b429; --danger: #e5484d; --skull: #e9dfa8;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1100px 620px at 78% -12%, rgba(139, 92, 246, 0.22), transparent 62%),
+    radial-gradient(820px 520px at 8% 104%, rgba(154, 230, 43, 0.09), transparent 60%);
+  display: grid; place-items: center;
+}
+.login-wrap { position: relative; width: 100%; display: grid; place-items: center; padding: 1.5rem; }
+.login-card {
+  position: relative; z-index: 2;
+  width: min(26rem, 92vw);
+  padding: 1.6rem 1.7rem 2rem;
+  text-align: center;
+  border: 1px solid var(--border-lit);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1d1435 0%, #120b22 100%);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 40px rgba(139, 92, 246, 0.25);
+}
+.login-chibi {
+  width: clamp(120px, 40%, 168px); height: auto;
+  margin-top: -2.4rem;
+  filter: drop-shadow(0 8px 22px rgba(154, 230, 43, 0.45));
+  animation: sk-bob 3.2s ease-in-out infinite;
+  user-select: none;
+}
+@keyframes sk-bob { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-8px) rotate(2deg); } }
+.login-title {
+  margin: 0.4rem 0 0.15rem;
+  font-size: 1.4rem; font-weight: 800; letter-spacing: 0.18em;
+  color: var(--skull);
+  text-shadow: 0 0 24px rgba(139, 92, 246, 0.7), 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+.login-sub { margin: 0 0 1.2rem; color: var(--muted); font-size: 0.85rem; font-style: italic; }
+.login-field {
+  display: block; text-align: left; margin-bottom: 0.7rem;
+  font-size: 0.78rem; color: var(--muted); letter-spacing: 0.03em;
+}
+.login-field input {
+  width: 100%; margin-top: 0.25rem; padding: 0.6rem 0.7rem;
+  background: #0d0819; border: 1px solid var(--border);
+  color: var(--text); border-radius: 8px; font-size: 0.95rem;
+}
+.login-field input:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.25);
+}
+.login-remember {
+  display: flex; align-items: center; gap: 0.45rem;
+  font-size: 0.8rem; color: var(--muted);
+  margin: 0.2rem 0 1.1rem; cursor: pointer;
+}
+.login-remember input { accent-color: var(--ok); width: 1rem; height: 1rem; }
+.login-btn {
+  width: 100%; padding: 0.7rem; cursor: pointer;
+  font-weight: 800; font-size: 0.95rem; letter-spacing: 0.04em;
+  color: #fff; border-radius: 99px;
+  border: 1px solid #a78bfa;
+  background: linear-gradient(180deg, var(--accent), var(--accent-dim));
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  transition: box-shadow 0.15s ease, transform 0.06s ease;
+}
+.login-btn:hover:not(:disabled) { box-shadow: 0 0 22px rgba(139, 92, 246, 0.6); }
+.login-btn:active:not(:disabled) { transform: translateY(1px); }
+.login-btn:disabled { opacity: 0.55; cursor: wait; }
+.login-msg { min-height: 1.2rem; margin-top: 0.7rem; color: var(--danger); font-size: 0.82rem; }

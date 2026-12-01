@@ -1,0 +1,1892 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>The Forge</title>
+    <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="theme-color" content="#8b5cf6" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="/static/img/pwa/icon-180.png" />
+  <link rel="icon" type="image/png" href="/static/img/favicon.png" />
+  <link rel="stylesheet" href="/static/app.css?v=20261027-1" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261028-1" />
+  <link rel="stylesheet" href="/static/qgviews.css?v=20261119-jail1" />
+  <link rel="stylesheet" href="/static/multiuser.css?v=20261027-3" />
+  <link rel="stylesheet" href="/static/storage.css?v=1" />
+</head>
+<body>
+  <div class="app-header-stack">
+  <div id="resourceBar" class="resource-bar" title="Host resources (independent of Crystools/Comfy)">
+    <span id="resCpu">CPU …</span>
+    <span id="resRam">RAM …</span>
+    <span id="resGpu">GPU …</span>
+    <span id="resVram">VRAM …</span>
+    <span id="resTier" class="res-tier"></span>
+  </div>
+  <header class="top">
+    <img class="sk-mascot" src="/static/img/mascot_idle.webp" alt="The Forge mascot" />
+    <h1>The Forge</h1>
+    <div class="status">
+      <span id="comfyDot" class="dot off"></span>
+      <span id="comfyLabel">Comfy …</span>
+      <span id="llmDot" class="dot off"></span>
+      <span id="llmLabel">Writer …</span>
+      <button type="button" id="btnLlmStart">Start Qwen</button>
+      <button type="button" id="btnLlmStop" title="Unload Qwen from VRAM now (graceful)">Stop Qwen</button>
+      <button type="button" id="btnScan">Scan models</button>
+      <span id="pfStarted" class="pf-started" title="Server start time"></span>
+      <button type="button" id="btnUsersHdr" style="display:none" title="Users — accounts &amp; who can use what">👥 Users</button>
+    </div>
+  </header>
+  <nav class="tabs">
+    <button data-tab="generate" class="active" title="The Mountain — the command center: prompts, transmuting, batches &amp; the queue">⛰ The Mountain</button>
+    <button data-tab="storyboard" title="Storyboard — a short plot in, one 60-second movie out">🎬 Storyboard</button>
+    <button data-tab="img2img" title="Img2Img — start from a picture: your prompt reshapes it. Denoise says how much changes">🖼 Img2Img</button>
+    <button data-tab="quickgen" title="Quick Conjure — raw prompt → image, no master/transmute magic">✨ Quick Conjure</button>
+    <button data-tab="queue" title="Queue — everything waiting, running or failed, on every box">📋 Queue</button>    <button data-tab="gallery">Gallery</button>
+    <button data-tab="shared" id="tabBtnShared" style="display:none" title="Shared — pictures people sent you, and ones you sent">🤝 Shared</button>
+    <button data-tab="jail" id="tabBtnJail" title="Jail — jobs parked out of the line. They go back by themselves after the queue has been empty a while">🔒 Jail</button>
+    <button data-tab="grow" title="Monster Lab — grow finished videos bigger">Monster Lab</button>
+    <button data-tab="vision">Vision</button>
+    <button data-tab="detail" title="Repair Bay — face &amp; part repair, plus still-image upscale">Repair Bay</button>
+    <button data-tab="ltx">LTX Anim</button>
+    <button data-tab="t2v">Text→Video</button>
+    <button type="button" id="btnRestartPf" class="tab-restart" title="Restart The Forge (reloads config + code)">↻ Restart SF</button>
+    <button type="button" id="btnRestartComfy" class="tab-restart" title="Force-restart ComfyUI (kills it by PID, starts it again), then restart The Forge">&#8635; Restart Comfy</button>
+    <button data-tab="settings" class="tab-settings" title="The Vault — keys, paths, summoning">
+      <img src="/static/img/gear.webp" alt="" class="gear-ico" onerror="this.remove()" /><span>Settings</span>
+    </button>
+  </nav>
+  </div>
+
+  <main>
+    <!-- GENERATE -->
+    <section id="tab-generate" class="tab active">
+      <div class="inst-bar" data-inst-tab="generate" data-inst-feature="images"></div>
+      <div class="row prompt-picker-row">
+        <label>✍ Prompt style
+          <select class="prompt-picker" data-prompt-kind="still"></select>
+        </label>
+        <span class="hint">what the scene writer is told · edit in Vault ▸ The Word Forge</span>
+      </div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label>Image profile
+          <select id="imageProfileSelect" style="min-width:12rem"></select>
+        </label>
+        <span class="hint" id="imageProfileHint">VRAM-aware: incompatible profiles greyed out</span>
+      </div>
+      <div class="row">
+        <label class="grow">Model (profile-filtered)
+          <select id="ckptSelect" style="min-width:22rem; max-width:100%"></select>
+        </label>
+        <label class="chk"><input id="ckptShowAll" type="checkbox" /> Show all</label>
+        <button type="button" id="btnCkptRefresh">Refresh list</button>
+        <button type="button" id="btnCkptSave">Save as default</button>
+      </div>
+      <p class="hint" id="ckptHint">Loading checkpoints from Comfy…</p>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label class="grow">Add extra LoRA (installed + compatible with profile — pick to add below)
+          <select id="illustExtraLora" style="min-width:22rem; max-width:100%">
+            <option value="">— pick a LoRA to add —</option>
+          </select>
+        </label>
+        <span class="hint" style="align-self:center">Full catalog + download links → <strong>Extras / Downloads</strong> tab</span>
+      </div>
+      <div id="extraLoraPicks"></div>
+      <p class="hint" id="illustLoraHint"></p>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label>Run id <input id="runId" placeholder="auto" /></label>
+        <label>Batch name <input id="batchName" placeholder="e.g. Lucy" title="Saves as Lucy_action-01.webp …" /></label>
+        <label title="Folder index for the first set (r00, r01, …)">Start round <input id="roundNum" type="number" value="0" min="0" style="width:4rem" /></label>
+        <label title="How many full sets: each round = Jobs × Images/job. 4 jobs × 2 images × 2 rounds = 16 images"># Rounds <input id="numRounds" type="number" value="1" min="1" max="50" style="width:4rem" /></label>
+        <label class="chk"><input id="dryRun" type="checkbox" /> Dry-run</label>
+      </div>
+      <div class="row gen-params" style="align-items:flex-end;flex-wrap:wrap">
+        <label title="How many scene job cards per round (j01…jN)">Jobs
+          <input id="jobsPerRound" type="number" value="10" min="1" max="64" style="width:4rem" />
+        </label>
+        <label title="How many seeds / variants per job each round (max 10 when Multi-gen is on)">Images / job
+          <input id="imagesPerJob" type="number" value="4" min="1" max="32" style="width:4rem" />
+        </label>
+        <label class="chk" title="One Comfy pass per job: generate all Images/job (up to 10) as a latent batch — uses more VRAM, fewer queues">
+          <input id="multiGen" type="checkbox" /> Multi-gen (≤10 / prompt)
+        </label>
+        <label title="SwarmUI Resolution list — fills Width/Height">Resolution
+          <select id="genResPreset" style="min-width:16rem; max-width:100%">
+            <!-- filled by app.js from SwarmUI presets -->
+          </select>
+        </label>
+        <label>Width
+          <input id="genWidth" type="number" value="832" min="256" max="4096" step="64" style="width:5rem" />
+        </label>
+        <label>Height
+          <input id="genHeight" type="number" value="1216" min="256" max="4096" step="64" style="width:5rem" />
+        </label>
+        <label>Steps
+          <input id="genSteps" type="number" value="30" min="1" max="150" style="width:4rem" />
+        </label>
+        <label>CFG
+          <input id="genCfg" type="number" value="4" min="0" max="30" step="0.1" style="width:4rem" />
+        </label>
+        <span class="hint" id="genBatchTotal" style="align-self:center">= 40 images / round</span>
+        <button id="btnRun" class="primary" title="Adds this run to the GPU line WITHOUT starting it — prompts are snapshotted now, so you can Transmute new ones and queue more unique runs. ▶ Run queue starts everything.">Queue 10×4</button>
+        <button type="button" id="btnStartQueue" class="primary" title="Start the paused GPU line — renders every queued job in order.">▶ Run queue</button>
+        <label class="chk" id="genBalancedLabel" title="Queue one row per job card on the shared line, so whichever box frees up first takes the next card. Without it the whole run is one row stuck on one box."><input id="genBalanced" type="checkbox" /> ⚖ Load balance</label>
+        <button type="button" id="btnGenRebalance" class="primary" title="Unpin every WAITING job from its box and put it on the shared line, so whichever box frees up first takes the next card. The running job is left alone.">⚖ Rebalance</button>
+        <button type="button" id="btnEvolveAll" class="primary evolve-btn" title="Qwen transmutes the prompts into new scenes: 1 round = transmute the current cards; multiple rounds = pre-write EVERY round's tab in one chained pass (2 transmutes from 1, 3 from 2…). Tabs render frozen at run time.">
+          <img src="/static/img/evolve_sigil.webp" alt="" class="evolve-ico" onerror="this.remove()" /><span id="evolveAllLabel">Transmute</span>
+        </button>
+        <span class="hint" id="evolveAllStatus"></span>
+      </div>
+      <div class="transmute-opts" style="display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin:0.4rem 0">
+        <div class="rating-tog">
+          <strong>Rating</strong>
+          <div class="seg" style="display:inline-flex;margin-left:0.5rem">
+            <button type="button" class="seg-btn" data-rating="sfw">SFW</button>
+            <button type="button" class="seg-btn" data-rating="nsfw">NSFW</button>
+            <button type="button" class="seg-btn" data-rating="both">Both</button>
+          </div>
+          <span class="hint" id="sceneRatingNote" style="margin-left:0.5rem"></span>
+        </div>
+        <label title="That share of jobs keeps the clothes in your Master. The other jobs get an alternate outfit and drop the Master clothes. Each Transmute picks at random. 0 = every job gets an alternate outfit. 100 = every job keeps the Master outfit.">Keep my Master outfit on
+          <input id="defaultOutfitPct" type="number" min="0" max="100" step="5" value="25" style="width:4.5rem" /> % of jobs
+        </label>
+      </div>
+      <p class="hint">
+        <strong>Resolution</strong> uses the same SwarmUI presets (1:1, 2:3 832×1216, etc.) and fills Width/Height; edit those for Custom.
+        <strong>Jobs × Images/job</strong> = batch size. Total per round = jobs × images/job.
+        <strong>Multi-gen</strong>: one Comfy queue per job with up to 10 images in one pass (same prompt). Off = one image per queue.
+        <strong>Batch name</strong> (optional) prefixes filenames.
+      </p>
+
+
+
+      <div class="scene-box">
+        <h3>Master prompt (locked — Qwen never edits this)</h3>
+        <p class="hint">
+          Paste <strong>your</strong> base prompt here and use <strong>Save master</strong> to lock it on disk.
+          <strong>Transmute</strong> only fills each job’s Positive box from this text — Qwen <em>cannot</em> change the master.
+          Editing the master does <em>not</em> change the checkboxes.
+        </p>
+        <label class="master-prompt-label">Master prompt
+          <textarea id="masterPrompt" rows="8" placeholder="Write or paste your full base prompt here…"></textarea>
+        </label>
+        <label class="master-prompt-label" style="margin-top:0.5rem">Extra direction (optional)
+          <input id="evolveExtra" type="text" placeholder="e.g. rainy night, emphasize coat and neon reflections, office after hours…" style="width:100%" />
+        </label>
+        <p class="hint" style="margin:0.25rem 0 0">
+          Passed to Qwen on <strong>Transmute</strong> only — does not change the locked master.
+          Same idea as Vision’s extra direction.
+        </p>
+        <label class="master-prompt-label" style="margin-top:0.5rem">About her (optional) — personality and vibe
+          <textarea id="evolveAbout" rows="3" placeholder="e.g. shy bookworm who secretly loves danger; dry humor; likes cozy, moody places; never wears anything flashy…" style="width:100%"></textarea>
+        </label>
+        <p class="hint" style="margin:0.25rem 0 0">
+          Tells Qwen who she is, so the place, the action and her clothes match her vibe. Works together with the extra direction above.
+          Saves by itself. <span id="evolveAboutStatus"></span>
+        </p>
+        <label class="master-prompt-label" style="margin-top:0.5rem">Required tags (optional) — always added at the very end
+          <input id="requiredTags" type="text" placeholder="e.g. gothgirlface, &lt;lora:gothgirlface-krea-2-base-epoch-10.safetensors:1&gt;" style="width:100%" />
+        </label>
+        <p class="hint" style="margin:0.25rem 0 0">
+          Separate tags with commas. Code adds them to the end of every job after Qwen has finished, so Qwen cannot move, change or skip them.
+          If Qwen wrote one itself, that copy is removed so it shows once, at the end.
+          Saves by itself. <span id="requiredTagsStatus"></span>
+        </p>
+        <label class="master-prompt-label" style="margin-top:0.5rem">Negative prompt (master — applied to all jobs)
+          <textarea id="masterNegative" rows="4" placeholder="Negative tags applied to every job…"></textarea>
+        </label>
+        <p class="hint" style="margin:0.25rem 0 0">
+          Default is a published anti-underage negative (Civitai / community TOS guidance: loli, child, minor, etc.).
+          Edit freely; empty falls back to the default on save/load.
+        </p>
+        <details class="master-neg-details" id="faceRedrawDetails">
+          <summary class="master-neg-summary">
+            <span class="master-neg-arrow" aria-hidden="true">▶</span>
+            <span>Face redraw (YOLO)</span>
+            <span class="hint" style="font-weight:normal;margin-left:0.4rem">Swarm-style face detect + re-inpaint · off by default</span>
+          </summary>
+          <div class="face-redraw-body" style="margin-top:0.45rem">
+            <label class="chk" style="display:flex;align-items:center;gap:0.4rem;margin-bottom:0.5rem">
+              <input type="checkbox" id="faceRedrawEnabled" />
+              <strong>Enable face redraw</strong>
+              <span class="hint">after each gen: detect face → redraw with model</span>
+            </label>
+            <div class="row" style="flex-wrap:wrap;align-items:flex-end;gap:0.5rem">
+              <label>Detector (YOLO)
+                <select id="faceRedrawDetector" style="min-width:14rem;max-width:100%"></select>
+              </label>
+              <label class="grow">Redraw model (checkpoint)
+                <select id="faceRedrawCheckpoint" style="min-width:16rem;max-width:100%">
+                  <option value="">— same as main gen model —</option>
+                </select>
+              </label>
+              <label>Denoise
+                <input id="faceRedrawDenoise" type="number" min="0.05" max="1" step="0.05" value="0.35" style="width:4.5rem" />
+              </label>
+            </div>
+            <label class="master-prompt-label" style="margin-top:0.45rem">Extra face prompt (optional)
+              <textarea id="faceRedrawPrompt" rows="2" placeholder="e.g. detailed eyes, sharp iris, natural skin texture…"></textarea>
+            </label>
+            <div class="row" style="margin-top:0.4rem">
+              <button type="button" id="btnFaceRedrawSave" class="primary">Save face redraw settings</button>
+              <span class="hint" id="faceRedrawMeta"></span>
+            </div>
+            <p class="hint" style="margin:0.35rem 0 0">
+              Like Swarm <code>&lt;segment:yolo-face…&gt;</code>: auto-detect face → masked img2img.
+              <strong>VAE/CLIP follow the redraw model</strong>, not main gen (pixels are the handoff).
+              Anima main + Illustrious face (or the reverse) is OK — pick the redraw checkpoint; PF loads that stack’s VAE.
+              Empty redraw model = same as main gen. Needs ultralytics + a face YOLO under <code>models/ultralytics</code>.
+            </p>
+          </div>
+        </details>
+        <div class="row" style="margin-top:0.4rem;align-items:center;flex-wrap:wrap">
+          <button type="button" id="btnMasterSave">Save master</button>
+          <span class="hint" id="masterPromptMeta"></span>
+        </div>
+        <p class="hint" id="masterEvolveStatus" style="margin:0.4rem 0 0">
+          Idle — hit the ⚗ <strong>Transmute</strong> button (up by Run) to fill the job
+          Positives from this locked master. Status shows here.
+        </p>
+      </div>
+
+      <pre id="genLog" class="log"></pre>
+
+      <!-- Preflight: missing profile deps (Anima CLIP/VAE, keys, …) -->
+      <div id="preflightModal" class="pf-modal hidden" role="dialog" aria-modal="true">
+        <div class="pf-modal-card">
+          <h3>Missing files for this run</h3>
+          <p class="hint" id="preflightSummary">Checking…</p>
+          <ul id="preflightList" class="preflight-list"></ul>
+          <div id="preflightKeys" class="preflight-keys hidden">
+            <p class="hint">API keys — we also scan this PC (LoRA Manager, download_keys.json, env).</p>
+            <label>CivitAI API key
+              <input id="preflightCivitKey" type="password" autocomplete="off" placeholder="paste if not found" />
+            </label>
+            <label>HuggingFace token (optional for public files)
+              <input id="preflightHfToken" type="password" autocomplete="off" placeholder="optional" />
+            </label>
+            <button type="button" id="btnPreflightSaveKeys" class="primary">Save keys</button>
+            <p class="hint" id="preflightKeysStatus"></p>
+          </div>
+          <div class="row" style="margin-top:0.75rem">
+            <button type="button" id="btnPreflightDownload" class="primary">Download missing</button>
+            <button type="button" id="btnPreflightCopy">Copy from disk again</button>
+            <button type="button" id="btnPreflightRecheck">Re-check</button>
+            <button type="button" id="btnPreflightRunAnyway">Run anyway</button>
+            <button type="button" id="btnPreflightCancel">Cancel</button>
+          </div>
+          <pre id="preflightLog" class="log compact"></pre>
+        </div>
+      </div>
+
+      <div class="row" style="align-items:flex-end">
+        <h3 style="margin:0;flex:1">Jobs — full AI prompts (editable) <span id="jobsCountLabel" class="hint"></span></h3>
+        <button type="button" id="btnJobsRefresh">Refresh prompts</button>
+        <button type="button" id="btnJobsSave" class="primary">Save prompt edits</button>
+      </div>
+      <div class="round-tabs" id="roundTabs"></div>
+      <p class="hint">Each card shows the <strong>full stitched prompt</strong> for the selected <strong>round tab</strong>. Rounds render their tab frozen — what you see is what gens. Tabs without transmuted prompts fall back to live transmute at run time.</p>
+      <div id="jobsList" class="jobs"></div>
+
+    </section>
+
+    <!-- QUICK CONJURE — raw prompt → image, no master/transmute -->
+    <section id="tab-quickgen" class="tab">
+      <div id="qgBoxViews"></div>
+      <!-- The box tabs above decide the box now. This bar stays (hidden) because the model and LoRA lists read it. -->
+      <div class="inst-bar" data-inst-tab="quickgen" data-inst-feature="images" hidden style="display:none"></div>
+      <p class="hint">✨ <strong>Quick Conjure</strong> — plain prompt in, image out. No master, no transmute, no magic prompt. Uses the same checkpoints, LoRAs, queue &amp; preview as The Mountain.</p>
+      <div class="row">
+        <label class="grow">Checkpoint
+          <select id="qgCkpt" style="min-width:22rem;max-width:100%"></select>
+        </label>
+        <label class="chk"><input id="qgCkptShowAll" type="checkbox" /> Show all</label>
+        <label class="chk" hidden style="display:none" title="(hidden: the box tabs replace this tick) Split the batch across every render box that has the model — matched by name, best guess. Each box is sent its own real file name at render time."><input id="qgBalanced" type="checkbox" /> ⚖ Load balance</label>
+        <button type="button" id="qgCkptRefresh">Refresh</button>
+      </div>
+      <p class="hint" id="qgCkptHint"></p>
+      <div class="row gen-params" style="align-items:flex-end;flex-wrap:wrap">
+        <label>Images
+          <input id="qgCount" type="number" value="1" min="1" max="32" style="width:4rem" />
+        </label>
+        <label>Resolution
+          <select id="qgResPreset" style="min-width:15rem;max-width:100%"></select>
+        </label>
+        <label>Width <input id="qgWidth" type="number" value="832" min="256" max="4096" step="64" style="width:5rem" /></label>
+        <label>Height <input id="qgHeight" type="number" value="1216" min="256" max="4096" step="64" style="width:5rem" /></label>
+        <label>Steps <input id="qgSteps" type="number" value="12" min="1" max="150" style="width:4rem" /></label>
+        <label>CFG <input id="qgCfg" type="number" value="4" min="0" max="30" step="0.1" style="width:4rem" /></label>
+        <label>Seed <input id="qgSeed" placeholder="random" style="width:8rem" /></label>
+        <label class="chk" title="After the image is made, detect faces and repaint them at higher detail. Uses the Detail tab's settings.">
+          <input id="qgFaceRedraw" type="checkbox" /> 💀 Repaint faces
+        </label>
+        <label title="How hard the repaint pushes. Lower keeps more of the original face.">Face strength
+          <input id="qgFaceStrength" type="number" value="0.45" min="0.05" max="1" step="0.05" style="width:4.5rem" />
+        </label>
+        <button id="btnQuickGen" class="primary">✨ Conjure</button>
+        <button id="btnQgRush" title="Rush Conjuration: put these pictures at the FRONT of the line, in order, behind whatever is rendering now">⚡ Rush</button>
+        <button id="btnQgCancelAll" title="Stop every Quick Conjure job — queued ones leave the line, running renders are interrupted on their box">🛑 Cancel all</button>
+        <button id="btnQgRebalance" title="Unpin every waiting job from its box and put it on the shared line, so whichever box frees up first takes the next picture. The running job is left alone.">⚖ Rebalance</button>
+        <span class="hint" id="qgStatus"></span>
+      </div>
+      <!-- Where the pictures land. Blank drops them straight into today's
+           date folder; a name puts them in outputs/<date>/<Name>/. -->
+      <div class="row qg-character-row">
+        <label class="grow qg-character-wrap">🎭 Character folder
+          <input id="qgCharacter" type="text" list="qgCharacterList" autocomplete="off"
+            placeholder="leave blank to save into today's date folder" />
+        </label>
+        <datalist id="qgCharacterList"></datalist>
+        <span class="hint" id="qgCharacterHint"></span>
+      </div>
+      <!-- Import many prompts from a file: every prompt becomes its OWN Quick Conjure job (never one big job). -->
+      <details class="qg-import" open style="margin:0.5rem 0">
+        <summary><strong>📥 Import prompts from a file</strong>
+          <span class="hint">— many prompts at once, one job per prompt, no copy-paste</span></summary>
+        <div class="row" style="align-items:center;flex-wrap:wrap;margin-top:0.4rem">
+          <input id="qgImportFile" type="file" accept=".txt,.md,.json,.csv,text/plain,application/json,text/csv" title="One job per prompt. Each prompt in the file is queued on its own, so you can reorder, cancel or retry any single one.&#10;Every field is optional except the prompt. A field you leave out uses the setting on this page. A defaults section sets a value once for the whole file.&#10;Fields: prompt, negative, count, seed, checkpoint, loras, character, width, height, size, steps, cfg, face_redraw, face_strength, face_prompt, face_model, box.&#10;box = which machine runs this prompt (a box id or name from Settings). Leave it out to use the Render box above.&#10;.json (best), .txt (blocks split by a line with only ---, fields as name: value lines) or .csv (one row per prompt, one column per field).&#10;Tip: use Download a template file, fill it in, or give it to Claude with the Forge Prompt Import skill." />
+          <button type="button" id="btnQgImportGo" class="primary" disabled>Queue all</button>
+          <button type="button" id="btnQgImportRush" disabled title="Same as Queue all, but every prompt goes to the FRONT of the line, in the file's order, right behind the job that is running now.">⚡ Rush all to the front</button>
+          <button type="button" id="btnQgImportJail" disabled title="Same as Queue all, but every job goes straight into the Jail. Nothing runs until the jail opens (after the queue has been empty a while) or you release them on the Jail tab.">🔒 Queue all to jail</button>
+          <button type="button" id="btnQgImportExample">Download a template file</button>
+          <button type="button" id="btnQgImportCatalog" title="A text list of your exact model names, LoRA names, character folders and today's page settings. Give it to Claude together with your prompts so the file it writes uses names that really exist.">Download my model &amp; LoRA list</button>
+          <span class="hint" id="qgImportStatus"></span>
+        </div>
+        <p class="hint" id="qgImportPreview" style="margin:0.3rem 0 0"></p>
+      </details>
+      <label class="master-prompt-label">Positive prompt
+        <textarea id="qgPositive" rows="5" placeholder="e.g. a lone knight standing on a cliff at sunset, cinematic, ultra detailed…"></textarea>
+      </label>
+      <div class="row" style="margin-top:0.35rem">
+        <button type="button" id="btnQgTransmute" class="primary evolve-btn" title="Qwen 3.6 rewrites the prompt above using the Forge's own image prompt rules. Replaces the text in place — ⟲ Undo restores it.">
+          <img src="/static/img/evolve_sigil.webp" alt="" class="evolve-ico" onerror="this.remove()" /><span id="qgTransmuteLabel">Transmute</span>
+        </button>
+        <button type="button" id="btnQgTransmuteUndo" style="display:none" title="Put the prompt back the way it was">⟲ Undo</button>
+      </div>
+      <label class="master-prompt-label" style="margin-top:0.4rem">Negative prompt
+        <textarea id="qgNegative" rows="2" placeholder="lowres, blurry, bad anatomy, watermark…"></textarea>
+      </label>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:0.4rem">
+        <label title="Which family of LoRAs to list. Auto follows the checkpoint, but a LoRA's family is guessed from its FILE NAME — so one with no family word in it lands in the wrong list. Pick Anima to see Anima LoRAs, or All to list everything. Remembered per checkpoint.">LoRA type
+          <select id="qgLoraType">
+            <option value="">Auto (from checkpoint)</option>
+            <option value="anima">Anima</option>
+            <option value="illustrious">Illustrious / SDXL</option>
+            <option value="flux">Flux</option>
+            <option value="all">All (no filter)</option>
+          </select>
+        </label>
+        <label class="grow">Add LoRA — type to search
+          <input id="qgLoraPick" list="qgLoraList" autocomplete="off" spellcheck="false"
+                 placeholder="type part of a name…" style="min-width:18rem;max-width:100%" />
+          <datalist id="qgLoraList"></datalist>
+        </label>
+      </div>
+      <div id="qgLoraPicks"></div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:0.4rem">
+        <label class="grow" title="The prompt the face repaint uses for THIS run. Only applies when 💀 Repaint faces is on. Blank = the Detail tab's saved face prompt.">Face detail prompt
+          <input id="qgFacePrompt" placeholder="blank = no extra prompt" style="width:100%" />
+        </label>
+        <label title="Repaint the face with a DIFFERENT model. Blank = the same model the image used.">Face model
+          <select id="qgFaceModel" style="min-width:14rem"><option value="">— same as image model —</option></select>
+        </label>
+      </div>
+
+    </section>
+
+    <!-- IMG2IMG: Quick Conjure, but it starts from a picture -->
+    <section id="tab-img2img" class="tab">
+      <p class="hint">🖼 <strong>Img2Img</strong> — pick a picture, write a prompt, and the model redraws the picture. <strong>Denoise</strong> says how much changes: 0.3 = small touch-up, 0.6 = clear change, 0.9 = almost a new picture. Same models, LoRAs and queue as Quick Conjure. Renders on the box Quick Conjure has open: <span id="i2iBox">—</span>.</p>
+      <div class="scene-box" id="i2iDrop" style="margin:0.4rem 0">
+        <h3 style="margin-top:0">Start picture(s) <span class="hint" id="i2iPickedHint">none picked</span></h3>
+        <div class="row" style="flex-wrap:wrap;align-items:center">
+          <button type="button" id="btnI2iUpload" class="primary">📤 Upload picture(s)</button>
+          <input type="file" id="i2iFileInput" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" multiple hidden />
+          <button type="button" id="btnI2iFromGallery" title="Use the pictures you ticked in the Gallery (or the Repair Bay picks)">🖼 Use Gallery picks</button>
+          <button type="button" id="btnI2iClear">✖ Clear</button>
+          <span class="hint">or drop picture files on this box</span>
+        </div>
+        <div id="i2iThumbs" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem"></div>
+      </div>
+      <div class="row">
+        <label class="grow">Checkpoint
+          <select id="i2iCkpt" style="min-width:22rem;max-width:100%"></select>
+        </label>
+        <button type="button" id="btnI2iRefresh">Refresh</button>
+      </div>
+      <div class="row gen-params" style="align-items:flex-end;flex-wrap:wrap">
+        <label title="Pictures to make from EACH start picture">Images each
+          <input id="i2iCount" type="number" value="1" min="1" max="32" style="width:4rem" />
+        </label>
+        <label title="How much of the picture changes. 0 = nothing, 1 = everything.">Denoise
+          <input id="i2iDenoise" type="number" value="0.6" min="0.05" max="1" step="0.05" style="width:4.5rem" />
+        </label>
+        <label>Resolution
+          <select id="i2iResPreset" style="min-width:15rem;max-width:100%"></select>
+        </label>
+        <label>Width <input id="i2iWidth" type="number" value="832" min="256" max="4096" step="64" style="width:5rem" /></label>
+        <label>Height <input id="i2iHeight" type="number" value="1216" min="256" max="4096" step="64" style="width:5rem" /></label>
+        <label class="chk" title="On: each start picture keeps its own shape. The size above only sets how big (its area). Off: every picture is cropped to Width x Height."><input id="i2iKeepShape" type="checkbox" checked /> Keep each picture's shape</label>
+        <label>Steps <input id="i2iSteps" type="number" value="12" min="1" max="150" style="width:4rem" /></label>
+        <label>CFG <input id="i2iCfg" type="number" value="4" min="0" max="30" step="0.1" style="width:4rem" /></label>
+        <label>Seed <input id="i2iSeed" placeholder="random" style="width:8rem" /></label>
+        <button id="btnI2iGo" class="primary">🖼 Conjure</button>
+        <button id="btnI2iCancel" title="Take the jobs from your last Img2Img Conjure out of the line. A job that already started finishes.">🛑 Cancel these</button>
+        <span class="hint" id="i2iStatus"></span>
+      </div>
+      <div class="row qg-character-row">
+        <label class="grow qg-character-wrap">🎭 Character folder
+          <input id="i2iCharacter" type="text" list="i2iCharacterList" autocomplete="off"
+            placeholder="leave blank to save into today's date folder" />
+        </label>
+        <datalist id="i2iCharacterList"></datalist>
+      </div>
+      <label class="master-prompt-label">Positive prompt
+        <textarea id="i2iPositive" rows="5" placeholder="describe the picture you want — the start picture gives the layout and colors"></textarea>
+      </label>
+      <label class="master-prompt-label" style="margin-top:0.4rem">Negative prompt
+        <textarea id="i2iNegative" rows="2" placeholder="lowres, blurry, bad anatomy, watermark…"></textarea>
+      </label>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:0.4rem">
+        <label class="grow">Add LoRA — type to search
+          <input id="i2iLoraPick" list="i2iLoraList" autocomplete="off" spellcheck="false"
+                 placeholder="type part of a name…" style="min-width:18rem;max-width:100%" />
+          <datalist id="i2iLoraList"></datalist>
+        </label>
+      </div>
+      <div id="i2iLoraPicks"></div>
+    </section>
+
+    <!-- QUEUE -->
+    <section id="tab-queue" class="tab">
+      <h2 class="grow-title" style="margin:0 0 0.3rem">📋 Queue</h2>
+      <p class="hint">Everything the Forge is doing, on every box. Watch it here,
+        cancel one job or all of them.</p>
+
+      <div class="queue-control">
+        <span id="queueStatePill" class="q-pill">…</span>
+        <button type="button" id="btnQueueToggle" class="primary">…</button>
+        <span class="hint" id="queueStateWhy"></span>
+        <span style="flex:1"></span>
+        <button type="button" id="btnQueueSelAll" title="Tick every waiting job (or clear the ticks). Shift-click two boxes to tick everything between them.">☑ Select all waiting</button>
+        <button type="button" id="btnQueueJailSel" title="Move the ticked jobs to Jail">🔒 Move selected to jail</button>
+        <button type="button" id="btnQueueJailAll" title="Move every waiting job to Jail">🔒 Move all to jail</button>
+        <button type="button" id="btnQueueRetryAll" title="Put every failed job back in the line">&#8635; Retry all</button>
+        <button type="button" id="btnQueueCancelAll" class="danger">🛑 Cancel everything</button>
+      </div>
+      <p class="hint" id="queueSummary" style="margin:.35rem 0 0"></p>
+
+      <!-- Live generation progress (moved here from The Mountain: sits under the pause / retry / cancel row) -->
+      <div id="genProgressPanel" class="gen-progress idle">
+        <div class="gen-progress-head">
+          <div>
+            <strong id="genStatusLabel">Idle</strong>
+            <span id="genStatusMsg" class="hint" style="margin-left:0.5rem"></span>
+          </div>
+          <div class="gen-progress-actions">
+            <button type="button" id="btnGenCancel" class="danger" disabled>Cancel</button>
+            <button type="button" id="btnGenCancelAll" class="danger" title="Clear the whole Comfy queue and interrupt the running job">Cancel all</button>
+          </div>
+        </div>
+        <div class="gen-fail-banner" id="genFailBanner" hidden>
+          <strong>Generation failed</strong>
+          <div id="genFailText" class="gen-fail-text"></div>
+        </div>
+        <div class="gen-bar-block">
+          <div class="gen-bar-label">
+            <span>Overall batch</span>
+            <span id="genOverallNums">0 / 0</span>
+          </div>
+          <div class="gen-bar-track"><div id="genOverallBar" class="gen-bar-fill"></div></div>
+          <div class="gen-bar-meta" id="genOverallMeta">ok 0 · failed 0 · skipped 0</div>
+        </div>
+        <div class="gen-bar-block">
+          <div class="gen-bar-label">
+            <span>Current image</span>
+            <span id="genJobNums">—</span>
+          </div>
+          <div class="gen-bar-track"><div id="genJobBar" class="gen-bar-fill"></div></div>
+          <div class="gen-bar-meta" id="genJobMeta">Waiting…</div>
+        </div>
+      </div>
+
+
+      <h3 style="margin-top:1rem">QUEUE</h3>
+      <div id="queueBoxChips" class="row" style="gap:.4rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .5rem"></div>
+      <div id="queueRows" class="queue-rows"></div>
+
+      <details id="queueCancelled" style="margin-top:1rem">
+        <summary><strong>Cancelled jobs</strong> <span class="hint" id="queueCancelledCount">— saved by date; open to put any back</span></summary>
+        <p class="hint" style="margin:.3rem 0">A cancelled job is never thrown away. Its settings and prompt are saved in <code>data\cancelled_jobs\&lt;date&gt;</code>. Putting one back adds it to the END of the line. It does not start the line.</p>
+        <div class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap;margin:.4rem 0">
+          <button type="button" id="btnCancelledRefresh">Refresh</button>
+          <button type="button" id="btnCancelledRequeueSel" class="primary">Put selected back in the line</button>
+          <span class="hint" id="cancelledStatus"></span>
+        </div>
+        <div id="cancelledList"></div>
+      </details>
+
+    </section>
+
+    <!-- JAIL -->
+    <section id="tab-jail" class="tab">
+      <h2 class="grow-title" style="margin:0 0 0.3rem">🔒 Jail</h2>
+      <p class="hint">Jobs in jail do not run. When the queue has been empty for
+        <input type="number" id="jailMinutes" min="1" max="1440" style="width:4.5rem" title="Minutes the queue must stay empty before the jail opens" />
+        minutes, the jobs are queued.</p>
+      <div class="queue-control">
+        <span class="hint" id="jailSummary"></span>
+        <span style="flex:1"></span>
+        <button type="button" id="btnJailSelAll" title="Tick every jailed job (or clear the ticks). Shift-click two boxes to tick everything between them.">☑ Select all</button>
+        <button type="button" id="btnJailReleaseSel" title="Put the ticked jobs back in the queue now">↩ Release selected</button>
+        <button type="button" id="btnJailReleaseAll" class="primary" title="Put every jailed job back in the queue now">↩ Release all now</button>
+        <button type="button" id="btnJailRemoveSel" class="danger" title="Cancel the ticked jobs">✖ Cancel selected</button>
+      </div>
+      <div id="jailRows" class="queue-rows" style="margin-top:.6rem"></div>
+    </section>
+
+    <!-- GALLERY -->
+    <section id="tab-gallery" class="tab">
+      <div class="gallery-toolbar">
+        <div class="row">
+          <label>Run
+            <select id="galleryRun"><option value="">All runs</option></select>
+          </label>
+          <label>Source
+            <select id="gallerySource">
+              <option value="all">All</option>
+              <option value="generated">Generated</option>
+              <option value="detailed">Detailed library</option>
+              <option value="ltx">LTX animated</option>
+            </select>
+          </label>
+          <div class="gal-boxes" id="galleryBoxes" title="Which render boxes to show. All is the default.">
+            <span class="gal-boxes-label">Boxes</span>
+            <label class="chk"><input id="galBoxAll" type="checkbox" checked /> All</label>
+            <span id="galBoxList" class="gal-box-list"></span>
+          </div>
+          <label>Face
+            <select id="galleryFace" title="pre_face backups are the originals saved before face redraw overwrote the file">
+              <option value="post">Post face (final)</option>
+              <option value="pre">Pre face (backups)</option>
+              <option value="all">All (both)</option>
+            </select>
+          </label>
+          <label class="chk" title="Also list animated WebP files"><input type="checkbox" id="galShowWebp" /> Show videos</label>
+          <button id="btnGalleryRefresh">Refresh</button>
+          <button id="btnFixExts" title="Read each output file and correct a missing or wrong extension">Fix file types</button>
+          <button id="btnSelectAll">Select all</button>
+          <button id="btnClearSel">Clear selection</button>
+          <button id="btnSendDetail" class="primary">Send to Repair Bay</button>
+          <button id="btnZipSel" title="Download every selected image as one zip file">⬇ Download selected</button>
+          <button id="btnGalUpload" title="Bring pictures or clips in from your computer and file them">⬆ Upload…</button>
+          <button id="btnMoveChar" title="File the selected pictures under a character. Each one goes to the folder for the day it was MADE, not today.">🎭 Move to character…</button>
+          <button id="btnDelete" class="danger">Destroy</button>
+        </div>
+        <!-- Filters. Everything here is applied in the browser over the
+             images already loaded, so it answers instantly and needs no
+             round trip. -->
+        <div class="row gal-filter-row">
+          <label class="grow gal-search-wrap">Search
+            <input id="galSearch" type="search" placeholder="prompt, name, batch, model, seed…  (-word excludes)" />
+          </label>
+          <label>Batch
+            <select id="galBatch"><option value="">All batches</option></select>
+          </label>
+          <label>Model
+            <select id="galModel"><option value="">All models</option></select>
+          </label>
+          <label>Character
+            <select id="galCharacter"><option value="">All characters</option></select>
+          </label>
+          <label>Type
+            <select id="galType">
+              <option value="">All</option>
+              <option value="still">🖼 Stills</option>
+              <option value="video">🎞 Videos</option>
+            </select>
+          </label>
+          <label>Rating
+            <select id="galCategory">
+              <option value="">All</option>
+              <option value="SFW">SFW</option>
+              <option value="NSFW">NSFW</option>
+            </select>
+          </label>
+          <label>From
+            <input id="galDateFrom" type="date" />
+          </label>
+          <label>To
+            <input id="galDateTo" type="date" />
+          </label>
+          <label>Sort
+            <select id="galSort">
+              <option value="new">Newest first</option>
+              <option value="old">Oldest first</option>
+              <option value="name">Name A–Z</option>
+            </select>
+          </label>
+          <button type="button" id="btnGalReset" title="Clear every filter on this row">✖ Reset filters</button>
+          <span class="gal-count" id="galCount"></span>
+        </div>
+        <p class="hint">Multi-select: click tiles (Ctrl/Shift click). Names: Character_SFW|NSFW_Setting</p>
+      </div>
+      <div id="galleryGrid" class="grid"></div>
+      <aside id="galleryPreview" class="preview hidden">
+        <img id="previewImg" alt="preview" />
+        <pre id="previewMeta"></pre>
+      </aside>
+    </section>
+
+    <!-- VISION: image → prompt -->
+    <section id="tab-shared" class="tab"></section>
+
+    <section id="tab-vision" class="tab">
+      <div class="inst-bar" data-inst-tab="vision" data-inst-feature="vision"></div>
+      <p class="hint">
+        Drop, upload, or paste an image (Ctrl+V). Uses the local vision LLM
+        (llama-server + mmproj) to write a generation prompt.
+      </p>
+      <div class="vision-layout">
+        <div class="vision-left">
+          <div id="visionDrop" class="vision-drop" tabindex="0">
+            <img id="visionImg" alt="Vision source" hidden />
+            <div id="visionDropHint" class="vision-drop-hint">
+              <strong>Drop image here</strong>
+              <span>or click to upload · Ctrl+V to paste</span>
+            </div>
+            <input id="visionFile" type="file" accept="image/*" hidden />
+          </div>
+          <div class="row" style="margin-top:0.5rem;flex-wrap:wrap">
+            <button type="button" id="btnVisionPick">Upload…</button>
+            <button type="button" id="btnVisionClear">Clear image</button>
+            <label>Style
+              <select id="visionStyle" style="min-width:12rem">
+                <option value="sd_tags">Danbooru / SD tags</option>
+                <option value="natural">Natural language</option>
+                <option value="anima">Anima / photoreal prose</option>
+              </select>
+            </label>
+          </div>
+          <label class="master-prompt-label" style="margin-top:0.5rem">Extra direction (optional)
+            <input id="visionExtra" type="text" placeholder="e.g. emphasize lighting, keep outfit tags…" style="width:100%" />
+          </label>
+          <div class="row" style="margin-top:0.55rem">
+            <button type="button" id="btnVisionCaption" class="primary">Generate prompt from image</button>
+            <span class="hint" id="visionStatus">Idle</span>
+          </div>
+        </div>
+        <div class="vision-right">
+          <label class="master-prompt-label">Prompt
+            <textarea id="visionPromptOut" rows="14" placeholder="Caption / reverse prompt appears here…"></textarea>
+          </label>
+          <div class="row" style="margin-top:0.45rem;flex-wrap:wrap">
+            <button type="button" id="btnVisionCopy">Copy</button>
+            <button type="button" id="btnVisionToMaster" class="primary">Send to master prompt</button>
+            <button type="button" id="btnVisionToJob">Send to job j01 Positive</button>
+          </div>
+          <pre id="visionLog" class="log compact" style="margin-top:0.5rem"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- DETAIL -->
+    <section id="tab-detail" class="tab">
+      <div class="inst-bar" data-inst-tab="detail" data-inst-feature="faceredraw"></div>
+      <h2 class="grow-title" style="margin:0 0 0.3rem">Repair Bay</h2>
+      <p class="hint">Repair faces and parts on a still, and grow a still bigger. Videos are grown on
+        the <strong>Monster Lab</strong> tab.</p>
+      <p class="hint">Max <strong>2</strong> detailers (bbox/segm). Results go to <code>temp</code> until
+        <strong>Accept</strong> → writes <code>detailed/</code> and <strong>overwrites the original</strong> when the source was already a detailed still.
+        Reject/Re-run deletes temp only.</p>
+      <p class="hint" id="detailFaceSyncHint" style="border:1px solid var(--border);border-radius:8px;padding:0.45rem 0.6rem;background:#12151c">
+        Linked to Generate → Face redraw (detector shared).
+      </p>
+      <div class="row">
+        <label>Run id <input id="detailRunId" placeholder="run_…" /></label>
+      </div>
+      <div id="detailSelection" class="sel-strip"></div>
+
+      <!-- INSTRUCTION EDIT (Qwen-Image-Edit 2511) -->
+      <div class="scene-box" id="editBox" style="margin-top:0.7rem">
+        <h3>✏️ Edit — say what to change <span class="hint" id="editReady"></span></h3>
+        <p class="hint">Plain-language editing. No mask, no brush. It rewrites the picture
+          from the images picked above. Example: <em>remove the chair</em>, <em>make it night</em>,
+          <em>give her a red jacket</em>. Result saves to today's folder and shows in the gallery.</p>
+        <div class="row" style="gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem">
+          <input type="file" id="editFileInput" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" multiple hidden />
+          <button type="button" id="btnEditUpload">📂 Upload picture(s)</button>
+          <button type="button" id="btnEditClear">✖ Clear picks</button>
+          <span class="hint" id="editPicked">no images picked</span>
+        </div>
+        <label class="grow" style="display:block">Edit instruction
+          <textarea id="editInstruction" rows="2" placeholder="remove the chair and make it night"></textarea>
+        </label>
+        <details style="margin:0.4rem 0">
+          <summary class="hint">More settings</summary>
+          <label style="display:block;margin-top:.35rem">Negative
+            <textarea id="editNegative" rows="2" placeholder="blank = the safe default"></textarea>
+          </label>
+          <div class="row" style="gap:.6rem;flex-wrap:wrap;margin-top:.35rem">
+            <label>Seed <input id="editSeed" placeholder="0 = random" style="width:8rem" /></label>
+            <label>Steps <input id="editSteps" type="number" min="1" max="40" style="width:5rem" /></label>
+            <label>CFG <input id="editCfg" type="number" step="0.1" min="0.5" max="10" style="width:5rem" /></label>
+            <label title="1.0 rewrites freely. Lower keeps more of the original.">Strength
+              <input id="editDenoise" type="number" step="0.05" min="0.1" max="1" style="width:5rem" /></label>
+          </div>
+          <p class="hint" id="editModelHint"></p>
+        </details>
+        <div class="row" style="gap:.5rem;flex-wrap:wrap;align-items:center">
+          <label title="How many versions to make of EACH picture.">How many
+            <input id="editQty" type="number" min="1" max="16" value="1" style="width:4.5rem" /></label>
+          <button type="button" id="btnEditRun" class="primary">✏️ Edit selected</button>
+          <button type="button" id="btnEditCancel" class="danger">🛑 Cancel edits</button>
+          <span class="hint" id="editStatus"></span>
+        </div>
+        <div id="editPreviewWrap" style="margin-top:.5rem;display:none">
+          <div class="hint">Working…</div>
+          <img id="editPreviewImg" style="max-width:min(90vw,460px);border-radius:8px" />
+        </div>
+        <div id="editResults" class="sel-strip" style="margin-top:.5rem"></div>
+      </div>
+
+      <div class="detailers">
+        <div class="slot">
+          <h4>Detailer 1 <span class="hint">(synced with Face redraw)</span></h4>
+          <select id="detKind1"><option value="bbox">bbox</option><option value="segm">segm</option></select>
+          <select id="detModel1"></select>
+        </div>
+        <div class="slot">
+          <h4>Detailer 2 (optional)</h4>
+          <label class="chk"><input type="checkbox" id="det2on" /> Enable</label>
+          <select id="detKind2" disabled><option value="bbox">bbox</option><option value="segm">segm</option></select>
+          <select id="detModel2" disabled></select>
+        </div>
+      </div>
+      <details class="rb-settings" id="rbSettings">
+        <summary>Repaint settings <span class="hint">(blank = use the saved default)</span></summary>
+        <div class="row" style="flex-wrap:wrap;align-items:flex-end">
+          <label style="min-width:20rem">Repaint model
+            <select id="rbCkpt" style="width:100%"></select>
+          </label>
+          <label>Strength
+            <input id="rbDenoise" type="number" step="0.05" min="0.05" max="1" placeholder="0.35" style="width:5.5rem" />
+          </label>
+          <label>Steps
+            <input id="rbSteps" type="number" min="1" max="100" placeholder="20" style="width:5rem" />
+          </label>
+          <label>CFG
+            <input id="rbCfg" type="number" step="0.5" min="1" max="20" placeholder="5" style="width:5rem" />
+          </label>
+          <label>Find confidence
+            <input id="rbConf" type="number" step="0.05" min="0.05" max="0.95" placeholder="0.35" style="width:5.5rem" />
+          </label>
+          <label>Max per detector
+            <input id="rbMaxDet" type="number" min="1" max="30" placeholder="8" style="width:5rem" />
+          </label>
+        </div>
+        <label class="master-prompt-label" style="margin-top:0.5rem">Extra prompt for the repaint
+          <input id="rbExtra" type="text" placeholder="e.g. sharp green eyes, freckles" style="width:100%" />
+        </label>
+        <label class="master-prompt-label" style="margin-top:0.4rem">Negative (replaces the default)
+          <input id="rbNeg" type="text" placeholder="blank = keep the character pack negative" style="width:100%" />
+        </label>
+        <p class="hint" id="rbCkptHint" style="margin-top:0.4rem"></p>
+      </details>
+
+      <div class="row">
+        <button id="btnDetect">Detect only</button>
+        <button id="btnDetailRun" class="primary">Run detail → temp</button>
+        <button id="btnDetailDry">Dry-run detail</button>
+        <span class="btn-pair" style="margin-left:1rem" title="Model upscale via ComfyUI, saved to this run's detailed/ folder">
+          <select id="detailUpscaleModel" style="max-width:13rem"></select>
+          <select id="detailUpscaleFactor">
+            <option value="2" selected>2×</option>
+            <option value="4">4×</option>
+          </select>
+          <button id="btnDetailUpscale">Upscale</button>
+        </span>
+      </div>
+      <pre id="detailLog" class="log"></pre>
+      <h3>Temp results</h3>
+      <div id="tempGrid" class="grid"></div>
+      <div class="row">
+        <button id="btnAccept" class="primary">Accept → detailed/</button>
+        <button id="btnReject" class="danger">Reject (delete temp)</button>
+        <button id="btnRerun">Re-run (delete temp + new)</button>
+      </div>
+    </section>
+
+    <!-- LTX I2V animated WebP -->
+    <section id="tab-ltx" class="tab">
+      <div class="inst-bar" data-inst-tab="ltx" data-inst-feature="video"></div>
+      <div class="row prompt-picker-row">
+        <label>✍ Prompt style
+          <select class="prompt-picker" data-prompt-kind="vision"></select>
+        </label>
+        <span class="hint">what the motion writer is told · edit in Vault ▸ The Word Forge</span>
+      </div>
+      <p class="hint">
+        Still → <strong>LTX 2.3</strong> → animated WebP (and MP4 when live).
+        Sources: <strong>app gallery</strong>, <strong>Open file(s)</strong>, <strong>Open folder</strong>, or a
+        <strong>local path</strong> on this PC. Dry-run = placeholder only.
+      </p>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label>Animation backend
+          <select id="animBackendSelect" style="min-width:14rem"></select>
+        </label>
+        <span class="hint" id="animBackendHint"></span>
+      </div>
+      <div class="ltx-panels">
+        <div class="ltx-panel">
+          <h3>Model stack</h3>
+          <pre id="ltxModelInfo" class="log compact">Loading…</pre>
+          <h3>LoRAs</h3>
+          <p class="hint">Baked in, always on: DaSiWa Bodyphysics @ 0.8 + Multi-step reasoning @ 0.6 (validated 2026-08-12).</p>
+        </div>
+        <div class="ltx-panel">
+          <div class="ltx-stills-head">
+            <h3>Source stills</h3>
+          </div>
+          <div class="ltx-scroll-nav">
+            <button type="button" id="btnLtxTop" class="ltx-nav-btn" title="Jump to top of LTX" aria-label="Top">▲</button>
+            <button type="button" id="btnLtxBottom" class="ltx-nav-btn" title="Jump to end of stills" aria-label="End">▼</button>
+          </div>
+          <div class="row">
+            <label>Run
+              <select id="ltxSourceRun"><option value="">All runs</option></select>
+            </label>
+            <button type="button" id="btnLtxLoadStills">Load app stills</button>
+            <button type="button" id="btnLtxUseGallerySel">Use Gallery selection</button>
+            <button type="button" id="btnLtxOpenFiles" class="primary">Open file(s)…</button>
+            <button type="button" id="btnLtxOpenFolder">Open folder…</button>
+            <button type="button" id="btnLtxOpenPath">From path…</button>
+            <span class="btn-pair"><button type="button" id="btnLtxAddFolder">Add folder…</button><button type="button" id="btnLtxRemoveFolder">Remove folder…</button></span>
+            <button type="button" id="btnLtxSelectAll">Select all</button>
+            <button type="button" id="btnLtxClearSel">Clear</button>
+          </div>
+          <input type="file" id="ltxFileInput" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" multiple hidden />
+          <input type="file" id="ltxFolderInput" accept="image/*" multiple webkitdirectory directory hidden />
+          <div id="ltxSavedFolders" class="ltx-folders"></div>
+          <p class="hint" id="ltxImportStatus"></p>
+          <div id="ltxSourceGrid" class="grid"></div>
+          <div class="ltx-vision-box">
+            <h3>Vision / motion prompt</h3>
+            <p class="hint">Used as the LTX I2V text prompt for the selected still. Edit freely or refresh for a new variant.</p>
+            <!-- Steering. Goes to the model ON TOP of the system prompt, so
+                 the style preset decides HOW it writes and this decides WHAT
+                 it writes about. -->
+            <label class="ltx-direction-label">🎯 Direction <span class="hint">— what you want to happen (optional)</span>
+              <textarea id="ltxVisionGuidance" rows="2"
+                placeholder="e.g. she turns to look over her shoulder and the camera pushes in slowly"></textarea>
+            </label>
+            <div class="row">
+              <button type="button" id="btnLtxVisionRefresh" class="primary">Refresh prompt</button>
+              <button type="button" id="btnLtxVisionGen">Generate from still meta</button>
+              <button type="button" id="btnLtxGuidanceClear" title="Empty the direction box">✖ Clear direction</button>
+              <span class="hint" id="ltxVisionStatus"></span>
+            </div>
+            <textarea id="ltxVisionPrompt" rows="5" placeholder="Select a still, then Refresh prompt…"></textarea>
+          </div>
+          <div class="row" style="margin-top:1rem">
+            <span class="hint" style="align-self:center">Video length:</span>
+            <label class="chk"><input type="radio" name="ltxDuration" value="6" checked /> 6 seconds</label>
+            <label class="chk"><input type="radio" name="ltxDuration" value="8" /> 8 seconds</label>
+            <label class="chk"><input type="radio" name="ltxDuration" value="10" /> 10 seconds</label>
+            <span class="hint" style="align-self:center;margin-left:1rem">FPS:</span>
+            <label class="chk" title="Native 30fps generation"><input type="radio" name="ltxFps" value="30" checked /> 30</label>
+            <label class="chk" title="Native 30fps + RIFE interpolation to 60fps"><input type="radio" name="ltxFps" value="60" /> 60</label>
+            <label style="margin-left:1rem">Size
+              <select id="ltxSize">
+                <option value="384x576" selected>384×576 — portrait 2:3</option>
+                <option value="512x320">512×320 — landscape 16:10</option>
+                <option value="576x384">576×384 — landscape 3:2</option>
+              </select>
+            </label>
+          </div>
+          <div class="row" style="margin-top:0.5rem">
+            <label>Run id <input id="ltxRunId" placeholder="ltx_…" /></label>
+            <label class="chk"><input id="ltxDryRun" type="checkbox" /> Dry-run</label>
+            <label class="chk" title="Log every LTX generation to a permanent SQLite DB (render time, output path, size/fps, prompt). Survives restarts."><input id="ltxLogging" type="checkbox" /> Log history <span id="ltxLoggingState" class="hint"></span></label>
+            <div class="sfw-switch" id="ltxSfwSwitch" title="Which video checkpoint: SFW = distilled base (cfg 1) · NSFW = dragonleap (cfg 3). Swapping sides costs ~90s model load on the next gen.">
+              <span class="sfw-side sfw-sfw">SFW</span>
+              <span class="sfw-side sfw-nsfw">NSFW</span>
+              <span class="sfw-knob"></span>
+            </div>
+            <button type="button" id="btnLtxRun" class="primary">Run animation</button>
+            <button type="button" id="btnLtxCancel" class="danger" disabled>Cancel</button>
+          </div>
+          <div id="vidQueueLtx" class="vid-queue"></div>
+          <div class="gen-progress" id="ltxSegPanel" style="display:none;margin-top:0.7rem">
+            <div class="gen-progress-head">
+              <span id="ltxSegLabel">Rendering…</span>
+              <span id="ltxSegElapsed" class="hint"></span>
+            </div>
+            <div class="ltx-segbar" id="ltxSegBar"></div>
+            <div class="gen-preview-placeholder" id="ltxChibi">The Forge is weaving your video…</div>
+          </div>
+          <pre id="ltxLog" class="log"></pre>
+          <h3>Outputs</h3>
+          <div id="ltxOutGrid" class="grid"></div>
+          <div class="ltx-stills-head" style="margin-top:1rem">
+            <h3>History</h3>
+            <button type="button" id="btnLtxHistRefresh">Refresh</button>
+            <label class="chk" title="Also list animated WebP files"><input type="checkbox" id="ltxShowWebp" /> Show webp</label>
+            <span class="hint" id="ltxHistCount"></span>
+          </div>
+          <p class="hint">All past generations (persists across restarts). Right-click a video for actions.</p>
+          <div id="ltxHistGrid" class="grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LTX video right-click menu -->
+    <div id="ltxVidCtxMenu" class="img-ctx-menu hidden" hidden>
+      <button type="button" data-act="download">Download</button>
+      <button type="button" data-act="copyonly">Copy prompt</button>
+      <button type="button" data-act="copy">Copy detailed prompt</button>
+      <button type="button" data-act="tolab">Send to Monster Lab</button>
+      <button type="button" data-act="remove">Remove from history</button>
+      <button type="button" data-act="delete" class="ctx-danger">Destroy file…</button>
+    </div>
+
+    <!-- TEXT → VIDEO -->
+    <section id="tab-storyboard" class="tab">
+      <h2>🎬 Storyboard <span class="cap hint">a short plot in, one movie out — sound included</span></h2>
+      <div class="row prompt-picker-row">
+        <label>✍ Prompt style
+          <select class="prompt-picker" data-prompt-kind="still"></select>
+        </label>
+        <span class="hint">what the scene writer is told · edit in Vault ▸ The Word Forge</span>
+      </div>
+
+      <div class="card">
+        <h3>1 · The idea</h3>
+        <textarea id="sbIdea" rows="3" placeholder="Three sentences of plot. Or leave it thin and let Qwen invent."></textarea>
+        <div class="row" style="gap:1rem;flex-wrap:wrap;align-items:center">
+          <label>Starting image (optional)
+            <span id="sbImageTile" class="sb-tile" title="Click to choose the first frame">
+              <img id="sbImageThumb" hidden alt="" />
+              <span id="sbImagePlus" class="sb-tile-plus">＋</span>
+            </span>
+          </label>
+          <span id="sbImageChosen" class="cap hint">blank = the Forge renders scene 1</span>
+          <button type="button" id="btnSbClearImage" hidden>Clear</button>
+          <input id="sbImage" type="hidden" />
+          <label>Scenes <input id="sbScenes" type="number" value="6" min="1" max="12" style="width:4rem" /></label>
+          <label>Seconds each <input id="sbSeconds" type="number" value="10" min="2" max="10" style="width:4rem" /></label>
+          <label class="chk"><input id="sbNsfw" type="checkbox" /> NSFW</label>
+          <!-- The grow control is gone: upscaling video was proven not to
+               work well on this box, so clips render at final size instead.
+               Kept as a hidden field so old saved drafts still load. -->
+          <input id="sbUpscale" type="hidden" value="" />
+          <button id="btnSbWrite" class="primary">✍ Write it</button>
+          <button type="button" id="btnSbNew" title="Wipe the idea, plot, scenes and picture and start a fresh story">🆕 New story</button>
+          <button id="btnSbRewrite" style="display:none">↻ Different take</button>
+          <span id="sbWriteHint" class="cap hint"></span>
+        </div>
+      </div>
+
+      <div class="card" id="sbReviewCard">
+        <h3>2 · Scenes — edit anything, nothing renders yet</h3>
+        <label>The plot</label>
+        <textarea id="sbPlot" rows="4"></textarea>
+        <div id="sbPrompts"></div>
+        <div class="row" style="gap:1rem;flex-wrap:wrap;align-items:flex-end">
+          <fieldset style="border:1px solid var(--line);border-radius:8px;padding:0.5rem 0.8rem;flex:1 1 22rem">
+            <legend class="cap">Scene 1 still — image box</legend>
+            <div class="row" style="gap:0.8rem;flex-wrap:wrap;align-items:flex-end">
+              <label>Box <select id="sbImgBox"></select></label>
+              <label class="grow" title="Model that paints scene 1's still.">Model
+                <select id="sbCkpt" style="min-width:14rem"></select>
+              </label>
+              <label class="grow" title="LoRAs for scene 1's still — pick to add, set each weight.">LoRAs
+                <select id="sbLoraPick" style="min-width:14rem"></select>
+              </label>
+            </div>
+            <div id="sbLoraPicks"></div>
+          </fieldset>
+          <fieldset style="border:1px solid var(--line);border-radius:8px;padding:0.5rem 0.8rem">
+            <legend class="cap">All clips — video box</legend>
+            <div class="row" style="gap:0.8rem;align-items:flex-end">
+              <label>Box <select id="sbVidBox"></select></label>
+              <span class="hint">Model is fixed: the NSFW tick picks it.</span>
+            </div>
+          </fieldset>
+        </div>
+        <div class="row" style="gap:1rem;flex-wrap:wrap;align-items:flex-end">
+          <label class="chk" title="After scene 1's still is made, detect faces and repaint them at higher detail."><input id="sbFaceRedraw" type="checkbox" /> 💀 Repaint faces</label>
+          <label title="Repaint the face with a DIFFERENT model. Blank = the scene-1 model.">Face model
+            <select id="sbFaceModel" style="min-width:14rem"><option value="">— same as scene-1 model —</option></select>
+          </label>
+          <label class="grow" title="Prompt the face repaint uses. Blank = the Detail tab's saved face prompt.">Face detail prompt
+            <input id="sbFacePrompt" placeholder="blank = no extra prompt" style="width:100%" />
+          </label>
+          <label title="How hard the repaint pushes. Lower keeps more of the original face.">Face strength
+            <input id="sbFaceStrength" type="number" value="0.45" min="0.05" max="1" step="0.05" style="width:4.5rem" />
+          </label>
+        </div>
+        <div class="row" style="gap:1rem;flex-wrap:wrap;align-items:center">
+          <button id="btnSbStart" class="primary">▶ START — add the movie to the queue</button>
+          <button id="btnSbRun">▶ Run queue</button>
+          <span id="sbStartHint" class="cap hint"></span>
+        </div>
+      </div>
+
+      <div class="card" id="sbLiveCard" style="display:none">
+        <h3>Making it now <span id="sbLiveWhich" class="cap hint"></span></h3>
+        <p class="hint" id="sbLiveStep">…</p>
+        <div id="sbLiveScenes" class="sb-live"></div>
+      </div>
+
+      <div class="card">
+        <h3>Stories</h3>
+        <div id="sbStories" class="cap hint">nothing yet</div>
+      </div>
+
+      <!-- Picture picker: same idea as LTX Anim's source grid, one pick only. -->
+      <div id="sbPickerOverlay" class="img-lightbox" hidden>
+        <div class="sb-picker">
+          <div class="sb-picker-head">
+            <h3 style="margin:0">Choose the first frame</h3>
+            <span class="btn-pair">
+              <button type="button" id="btnSbPickRefresh">Refresh</button>
+              <button type="button" id="btnSbPickClose">Close</button>
+            </span>
+          </div>
+          <div class="sb-picker-filters">
+            <label>Search <input id="sbPickSearch" placeholder="name contains…" style="min-width:12rem" /></label>
+            <label>Run <select id="sbPickRun" style="min-width:12rem"></select></label>
+            <label>Box <select id="sbPickBox" style="min-width:9rem"></select></label>
+            <label>Show <select id="sbPickKind" style="min-width:9rem">
+              <option value="stills">Stills only</option>
+              <option value="all">Everything</option>
+            </select></label>
+            <span class="hint" id="sbPickerHint">loading…</span>
+          </div>
+          <div id="sbPickerGrid" class="sb-picker-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-t2v" class="tab">
+      <div class="inst-bar" data-inst-tab="t2v" data-inst-feature="video"></div>
+      <div class="row prompt-picker-row">
+        <label>✍ Prompt style
+          <select class="prompt-picker" data-prompt-kind="vision"></select>
+        </label>
+        <span class="hint">what the motion writer is told · edit in Vault ▸ The Word Forge</span>
+      </div>
+      <div class="scene-box">
+        <h3>Text → Video</h3>
+        <p class="hint">
+          Generate a clip from words alone — no input still. Uses the same LTX
+          model, LoRAs and settings as the LTX Anim tab. Finished clips land in
+          the <strong>History</strong> below.
+        </p>
+        <label class="master-prompt-label">Prompt
+          <textarea id="t2vPrompt" rows="4" placeholder="e.g. a red vintage sports car speeding down a coastal highway at sunset, cinematic tracking shot…"></textarea>
+        </label>
+        <div class="row" style="margin-top:0.35rem">
+          <button type="button" id="btnT2vTransmute" class="primary evolve-btn" title="Qwen 3.6 rewrites the prompt above using the Forge's own video prompt rules. Replaces the text in place — ⟲ Undo restores it.">
+            <img src="/static/img/evolve_sigil.webp" alt="" class="evolve-ico" onerror="this.remove()" /><span id="t2vTransmuteLabel">Transmute</span>
+          </button>
+          <button type="button" id="btnT2vTransmuteUndo" style="display:none" title="Put the prompt back the way it was">⟲ Undo</button>
+        </div>
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:0.5rem">
+          <label>Size
+            <select id="t2vSize" style="min-width:9rem">
+              <option value="384x576">384×576 (portrait)</option>
+              <option value="576x384">576×384 (landscape)</option>
+              <option value="512x320">512×320 (wide)</option>
+            </select>
+          </label>
+          <label>Seconds
+            <input id="t2vSeconds" type="number" value="6" min="1" max="10" style="width:4rem" />
+          </label>
+          <label>Seed <input id="t2vSeed" placeholder="random" style="width:8rem" /></label>
+          <label class="chk"><input id="t2vSmooth" type="checkbox" /> Smooth (2× fps)</label>
+          <div class="sfw-switch" id="t2vSfwSwitch" title="Which video checkpoint: SFW = distilled base (cfg 1) · NSFW = dragonleap (cfg 3). Swapping sides costs ~90s model load on the next gen.">
+            <span class="sfw-side sfw-sfw">SFW</span>
+            <span class="sfw-side sfw-nsfw">NSFW</span>
+            <span class="sfw-knob"></span>
+          </div>
+          <button id="btnT2vRun" class="primary">Generate video</button>
+          <button id="btnT2vCancel" class="danger" disabled>Cancel</button>
+        </div>
+        <div id="vidQueueT2v" class="vid-queue"></div>
+        <div class="gen-progress" id="t2vProgress" style="margin-top:0.9rem;display:none">
+          <div class="gen-progress-head">
+            <span id="t2vStatusLabel">Working…</span>
+            <span id="t2vElapsed" class="hint"></span>
+          </div>
+          <div class="ltx-segbar" id="t2vSegBar"></div>
+          <div class="gen-preview-placeholder" id="t2vPlaceholder">Generating — LTX text-to-video takes a few minutes.</div>
+          <video id="t2vResult" controls loop playsinline style="max-width:100%;border-radius:8px;display:none"></video>
+        </div>
+      </div>
+      <div class="ltx-panel" style="margin-top:1rem">
+        <div class="ltx-stills-head" style="display:flex;align-items:center;gap:0.6rem">
+          <h3>History</h3>
+          <button type="button" id="btnT2vHistRefresh">Refresh</button>
+          <label class="chk" title="Also list animated WebP files"><input type="checkbox" id="t2vShowWebp" /> Show webp</label>
+          <span class="hint" id="t2vHistCount"></span>
+        </div>
+        <p class="hint">Shared with LTX Anim — every generation, newest first. Click to enlarge, right-click for actions.</p>
+        <div id="t2vHistGrid" class="grid"></div>
+      </div>
+    </section>
+
+    <!-- MAKE MY MONSTER GROW — video upscale -->
+    <section id="tab-grow" class="tab">
+      <div class="grow-hero">
+        <img class="grow-hero-art" src="/static/img/monster_grow.webp" alt="" onerror="this.remove()" />
+        <div>
+          <h2 class="grow-title">Monster Lab</h2>
+          <p class="hint">
+            Pick finished videos, choose how big, and queue them. The picture is grown with the
+            <strong>4x-UltraSharp</strong> model, then the original sound is put back untouched.
+            Long videos are grown in passes so they cannot run out of memory.
+          </p>
+        </div>
+      </div>
+
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <label>How big
+          <select id="growMode" style="min-width:17rem">
+            <option value="match">Match my picture size (832x1216)</option>
+            <option value="2x">Double it (2x)</option>
+            <option value="4x">Four times (4x)</option>
+          </select>
+        </label>
+        <button type="button" id="btnGrowRefresh">Refresh list</button>
+        <button type="button" id="btnGrowUpload" title="Grow a video that is not in your library">Upload video…</button>
+        <input type="file" id="growFileInput" accept=".mp4,.webm,.mkv,.mov,.gif,.webp,video/*,image/webp,image/gif" multiple hidden />
+        <label class="chk" title="Also list animated WebP files"><input type="checkbox" id="growShowWebp" /> Show webp</label>
+        <button type="button" id="btnGrowSelectAll">Select all</button>
+        <button type="button" id="btnGrowClearSel">Clear</button>
+        <button type="button" id="btnGrowStart" class="primary">Make My Monster Grow</button>
+        <span class="hint" id="growSelHint">nothing picked</span>
+      </div>
+
+      <!-- GROW PICTURES: right-click a picture > Upscale… lands here. -->
+      <details class="mix-panel" id="picUpPanel">
+        <summary><strong>Grow pictures</strong> — make still pictures bigger (2x or 4x)</summary>
+        <p class="hint">
+          Right-click any picture in the Gallery and press <strong>Upscale…</strong>.
+          It lands here. Pick 2x or 4x, then press the button.
+          Each picture joins the <strong>same queue</strong> as your renders and waits its turn.
+          The new bigger picture is saved next to the old one in
+          <code>outputs\&lt;run&gt;\detailed</code>. You will also see it in the Gallery
+          under the <strong>detailed</strong> filter. The old picture is not changed.
+        </p>
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <label>How big
+            <select id="picUpScale">
+              <option value="2">Double it (2x)</option>
+              <option value="4">Four times (4x)</option>
+            </select>
+          </label>
+          <button type="button" id="btnPicUpFromGallery" title="Use whatever is selected in the Gallery tab">Use gallery selection</button>
+          <button type="button" id="btnPicUpClear">Clear</button>
+          <button type="button" id="btnPicUpRun" class="primary">Grow these pictures</button>
+          <span class="hint" id="picUpHint">nothing picked</span>
+        </div>
+        <div id="picUpList" class="mix-strip"></div>
+        <div id="picUpResults" class="hint"></div>
+      </details>
+
+      <!-- MIX: several pictures in, ONE picture out. Its own engine path
+           (5-slot encoder), so nothing the grow side does can break it. -->
+      <details class="mix-panel" id="mixPanel">
+        <summary><strong>Mix pictures</strong> — put up to 5 images into one</summary>
+        <p class="hint">
+          Pick 2 to 5 pictures, then say what to build from them. Refer to them by number:
+          <em>"put the woman from picture 1 into the room from picture 2, wearing picture 3's jacket"</em>.
+          <strong>Picture 1 sets the shape of the result.</strong>
+        </p>
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <button type="button" id="btnMixPick">Choose pictures…</button>
+          <input type="file" id="mixFileInput" accept="image/*" multiple hidden />
+          <button type="button" id="btnMixFromGallery" title="Use whatever is selected in the Gallery tab">Use gallery selection</button>
+          <button type="button" id="btnMixClear">Clear</button>
+          <span class="hint" id="mixCount">nothing picked</span>
+        </div>
+        <div id="mixStrip" class="mix-strip"></div>
+        <label style="display:block;margin-top:.5rem">What should it be?
+          <textarea id="mixInstruction" rows="2"
+            placeholder="put the woman from picture 1 into the room from picture 2"></textarea>
+        </label>
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <label>How many tries
+            <input type="number" id="mixQty" value="1" min="1" max="8" style="width:5rem" />
+          </label>
+          <button type="button" id="btnMixRun" class="primary">Mix them</button>
+          <span class="hint" id="mixStatus"></span>
+        </div>
+      </details>
+
+      <!-- Queue FIRST: what is happening now matters more than the library
+           you are browsing. Buried under a scrolling grid it was invisible. -->
+      <div class="row" style="align-items:center">
+        <h3 style="margin:0">Lab queue</h3>
+        <button type="button" id="btnGrowClearDone">Clear finished</button>
+        <span class="hint" id="growQueueHint"></span>
+      </div>
+
+      <div class="gen-progress" id="growProgPanel" style="display:none;margin:0.5rem 0 0.8rem">
+        <div class="gen-progress-head">
+          <span id="growProgLabel">Growing…</span>
+          <span id="growProgElapsed" class="hint"></span>
+        </div>
+        <div class="ltx-segbar" id="growSegBar"></div>
+        <div class="gen-preview-placeholder" id="growProgNote">The Forge is feeding your monster…</div>
+      </div>
+
+      <div id="growQueue" class="grow-queue"></div>
+
+      <div class="row" style="align-items:center;margin-top:1rem">
+        <h3 style="margin:0">History</h3>
+        <label class="chk" title="Off = only what this session made. On = your whole video library, for picking older videos to grow."><input type="checkbox" id="growAllHistory" /> Show whole library</label>
+        <span class="hint" id="growHistHint"></span>
+      </div>
+      <div id="growGrid" class="grid"></div>
+    </section>
+
+    <!-- SETTINGS — The Vault -->
+    <section id="tab-settings" class="tab">
+      <div class="vault-hero">
+        <img class="vault-hero-art" src="/static/img/gear.webp" alt="" onerror="this.remove()" />
+        <div>
+          <h2 class="vault-title">The Vault</h2>
+          <p class="hint">Keys, boxes, models &amp; decrees. Path changes take effect on restart.</p>
+        </div>
+      </div>
+
+      <div class="vault-shell">
+        <nav class="vault-rail" id="vaultRail">
+        <button type="button" class="vault-rail-btn active" data-vault="keyring">
+          <img class="vault-rail-art" src="/static/img/vault/keys.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Keyring</span>
+          <span class="vault-rail-sub">logins &amp; API keys</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="outposts">
+          <img class="vault-rail-art" src="/static/img/vault/outposts.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Outposts</span>
+          <span class="vault-rail-sub">render boxes &amp; folders</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="grimoire">
+          <img class="vault-rail-art" src="/static/img/vault/grimoire.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Grimoire</span>
+          <span class="vault-rail-sub">models, LoRAs, face redraw</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="scrying">
+          <img class="vault-rail-art" src="/static/img/vault/scrying.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Scrying Pool</span>
+          <span class="vault-rail-sub">video &amp; LTX</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="prompts">
+          <img class="vault-rail-art" src="/static/img/vault/grimoire.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Word Forge</span>
+          <span class="vault-rail-sub">what the prompt writers are told</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="spawning">
+          <img class="vault-rail-art" src="/static/img/vault/spawning.webp?v=20261027-1" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">The Spawning Pool</span>
+          <span class="vault-rail-sub">deleted pictures, recoverable</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="people" id="railPeople" style="display:none">
+          <img class="vault-rail-art" src="/static/img/vault/users.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">Users</span>
+          <span class="vault-rail-sub">accounts &amp; who can use what</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="storage" id="railStorage" style="display:none">
+          <img class="vault-rail-art" src="/static/img/vault/storage.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">Storage</span>
+          <span class="vault-rail-sub">move pictures &amp; models</span>
+        </button>
+        <button type="button" class="vault-rail-btn" data-vault="decrees">
+          <img class="vault-rail-art" src="/static/img/vault/decrees.webp" alt="" onerror="this.remove()" />
+          <span class="vault-rail-name">Decrees</span>
+          <span class="vault-rail-sub">warnings &amp; toggles</span>
+        </button>
+        </nav>
+        <div class="vault-panes">
+
+          <div class="vault-pane active" id="vault-keyring">
+      <!-- API keys -->
+      <div class="scene-box vault-box" id="dlKeysBox">
+        <h3 class="vault-h"><span class="vault-rune">🗝</span> Keys to the Kingdom</h3>
+        <p class="hint" id="dlKeysStatus">Checking keys…</p>
+        <div class="key-rows">
+          <div class="key-row">
+            <span class="key-name">CivitAI</span>
+            <input id="dlCivitKey" type="password" class="key-input" placeholder="checking key…" autocomplete="off" />
+            <button type="button" class="eye-btn" id="eyeCiv" title="Reveal / hide">
+              <img src="/static/img/eye_open.webp" alt="reveal" onerror="this.replaceWith('👁')" />
+            </button>
+          </div>
+          <div class="key-row">
+            <span class="key-name">HuggingFace</span>
+            <input id="dlHfToken" type="password" class="key-input" placeholder="checking key…" autocomplete="off" />
+            <button type="button" class="eye-btn" id="eyeHf" title="Reveal / hide">
+              <img src="/static/img/eye_open.webp" alt="reveal" onerror="this.replaceWith('👁')" />
+            </button>
+          </div>
+        </div>
+        <div class="row" style="margin-top:.5rem">
+          <button type="button" id="btnDlSaveKeys" class="primary">Seal the keys</button>
+          <span class="hint">Stored locally in <code>data/download_keys.json</code> — never leaves this machine.</span>
+        </div>
+      </div>
+      <!-- Forge API keys: let a program send work to the Forge -->
+      <div class="scene-box vault-box" id="forgeKeysBox">
+        <h3 class="vault-h"><span class="vault-rune">🔑</span> Forge API keys</h3>
+        <p class="hint">A secret key lets a program send prompts to the Forge without a browser. Send it as the header <code>Authorization: Bearer fk_…</code>. A key can only queue Quick Conjure work (<code>/api/quickgen</code>, <code>/api/quickgen/import</code>), read the queue and remove a waiting job. It cannot change settings, accounts or keys. The full key shows ONCE — copy it then.</p>
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <label class="grow">Name <input id="fkName" placeholder="e.g. Claude import, phone script" maxlength="60" style="width:100%" /></label>
+          <button type="button" id="btnFkMake" class="primary">🔑 Make a key</button>
+        </div>
+        <div id="fkNew" style="display:none;margin-top:.5rem">
+          <p class="hint" style="color:#e5a24b">Copy this key now. The Forge keeps only a scrambled copy and cannot show it again.</p>
+          <div class="row">
+            <input id="fkNewKey" readonly style="flex:1;font-family:monospace" />
+            <button type="button" id="btnFkCopy">📋 Copy</button>
+            <button type="button" id="btnFkHide">Done</button>
+          </div>
+        </div>
+        <div id="fkList" style="margin-top:.5rem"></div>
+      </div>
+
+      <!-- System paths -->
+          </div>
+
+          <div class="vault-pane" id="vault-outposts">
+      <div class="scene-box vault-box" id="instancesBox">
+        <h3 class="vault-h"><span class="vault-rune">⚔</span> Render boxes</h3>
+        <p class="hint">Each box is a ComfyUI server. Tick what it may be used for &mdash; it only
+          appears on those tabs. VRAM is detected but editable: unified-memory boxes over-report.</p>
+        <div id="instanceList" class="instance-list"></div>
+        <div class="row" style="margin-top:.6rem">
+          <button type="button" id="btnInstanceAdd" class="primary">+ Add box</button>
+          <button type="button" id="btnInstanceSave">Save boxes</button>
+          <button type="button" id="btnInstanceCheck" title="Ping each box now — health is never checked automatically while you type">Check health</button>
+          <span class="hint" id="instanceStatus"></span>
+        </div>
+      </div>
+      <div class="scene-box vault-box" id="dialInBox">
+        <h3 class="vault-h"><span class="vault-rune">📡</span> Dial-in boxes</h3>
+        <p class="hint">A box that calls the Forge instead of waiting to be called. It needs no open
+          port, no port forward and no SSH &mdash; so it can sit anywhere on the internet. Give it a
+          pairing code once and it appears in every picker while it is connected.</p>
+
+        <div id="dialInList" class="instance-list"></div>
+
+        <div class="row" style="margin-top:.7rem">
+          <input type="text" id="dialInNote" placeholder="what is this code for? (e.g. the 4090 upstairs)"
+                 style="flex:1;min-width:14rem" />
+          <button type="button" id="btnDialInCode" class="primary">⛧ Forge a pairing code</button>
+          <a id="dialInAgentLink" href="/api/agent/app" download="forge_agent.py"
+             class="btn-link" title="the one file to copy onto the render box">⬇ agent app</a>
+          <span class="hint" id="dialInStatus"></span>
+        </div>
+
+        <div id="dialInCodes" class="dialin-codes"></div>
+
+        <details class="sys-info" style="margin-top:.8rem">
+          <summary>How to set up a box</summary>
+          <ol class="hint" style="line-height:1.7">
+            <li>Copy <code>forge_agent.py</code> onto the box (link above).</li>
+            <li>On the box: <code>pip install requests websocket-client</code></li>
+            <li>Forge a pairing code here, then run the command it shows you.</li>
+            <li>Then: <code>python forge_agent.py run</code></li>
+          </ol>
+          <p class="hint">The address in the command is the one your browser is using. If that
+            address only works on your own network, the box must be on that network too. For a box
+            out on the internet, use a public https address.</p>
+        </details>
+      </div>
+
+      <div class="scene-box vault-box">
+        <h3 class="vault-h"><span class="vault-rune">⚙</span> The Foundry Paths
+          <button type="button" id="sysLock" class="lock-btn" title="Sealed — click to unlock editing">
+            <img src="/static/img/lock_closed.webp" alt="locked" onerror="this.replaceWith('🔒')" />
+          </button>
+          <span class="hint" id="sysLockHint">Sealed — click the lock to edit</span>
+        </h3>
+        <p class="hint">Where the Forge keeps its machinery. Unseal, edit &amp; save, then restart the Forge to apply.</p>
+        <div id="sysFields" class="sys-fields"><p class="hint">Loading…</p></div>
+        <div class="row" style="margin-top:.6rem">
+          <button type="button" id="btnSysSave" class="primary" disabled>Etch into config</button>
+          <span class="hint" id="sysSaveHint"></span>
+        </div>
+        <details class="sys-info" style="margin-top:.8rem">
+          <summary>Where everything lives (read-only)</summary>
+          <table id="sysInfoTable" class="sys-info-table"></table>
+        </details>
+      </div>
+
+      <!-- Checkpoint Registry: friendly names (collapsed by default — can be long) -->
+          </div>
+
+          <div class="vault-pane" id="vault-grimoire">
+      <div class="scene-box vault-box" id="cacheBox">
+        <h3 class="vault-h"><span class="vault-rune">💾</span> Cache on this device
+          <span class="hint">— this device only; each phone or PC has its own</span></h3>
+        <label class="row" style="align-items:center;gap:.5rem">
+          <input type="checkbox" id="cacheThumbsOn" />
+          Keep thumbnails on this device (small pictures download once, then load from here)
+        </label>
+        <label class="row" style="align-items:center;gap:.5rem">
+          <input type="checkbox" id="cacheFullOn" />
+          Download full-size pictures in the background (so a click opens instantly)
+        </label>
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:.6rem">
+          <button type="button" id="btnCacheClear">Clear saved lists</button>
+          <span class="hint" id="cacheStatus"></span>
+        </div>
+        <p class="hint">The LoRA list is saved here. It is re-read from the server after 1 minute. If the server cannot be reached, the saved copy is used. Thumbnails live in the browser's own cache; clear them with the browser's "clear site data".</p>
+      </div>
+      <div class="scene-box vault-box" id="updateBox">
+        <h3 class="vault-h"><span class="vault-rune">🔄</span> Update
+          <span class="hint">— checks this device and sends the files it needs</span></h3>
+        <p class="hint">This device: <strong id="updPlatform">…</strong>. Android gets the Forge app. Windows and Linux get the render-box agent. The Forge compares with the version this device last downloaded.</p>
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:.6rem">
+          <button type="button" id="btnUpdateCheck" class="primary">Check for updates</button>
+          <span class="hint" id="updStatus"></span>
+        </div>
+        <div id="updResult"></div>
+      </div>
+      <div class="scene-box vault-box">
+        <details id="regDetails" class="reg-details">
+          <summary class="vault-h reg-summary"><span class="vault-rune">📜</span> The Registry
+            <span class="hint">— friendly names for your checkpoints (files are never renamed) · click to expand</span>
+          </summary>
+          <div class="row" style="align-items:center;flex-wrap:wrap">
+            <button type="button" id="btnRegAuto" class="primary">🔮 Divine names</button>
+            <span class="hint">hashes each checkpoint &amp; asks CivitAI for its real title — new downloads are named automatically</span>
+            <span class="hint" id="regAutoStatus"></span>
+          </div>
+          <div id="regRows" class="reg-rows"><p class="hint">Loading…</p></div>
+        </details>
+      </div>
+
+      <!-- Model downloader -->
+      <!-- UPLOAD LoRAs from this computer -->
+      <div class="scene-box vault-box" id="loraUpBox">
+        <h3 class="vault-h"><span class="vault-rune">⬆</span> Upload LoRAs from this computer</h3>
+        <p class="hint">
+          Drop <code>.safetensors</code> files here, or choose them. Big files go up in pieces and carry on after a
+          dropped connection. The family (Anima, Krea 2, Illustrious…) is read from the file itself, and the file is
+          filed in the right folder. Older <code>.pt</code> / <code>.ckpt</code> files are refused: they can run code.
+        </p>
+        <div id="luDrop" class="lu-drop" tabindex="0">
+          Drop LoRA files here, or <label class="lu-pick" for="luFile">Choose files…</label>
+          <input type="file" id="luFile" class="lu-file" multiple />
+        </div>
+        <p class="hint">Nothing opens when you click? Some Linux desktops cannot show a file window from a web page.
+          Drag the files onto the box above instead, or send them from a terminal with no browser:
+          <code>forge-cache upload-lora file.safetensors</code></p>
+        <div class="row" style="flex-wrap:wrap;align-items:flex-end;margin-top:.5rem">
+          <label>Family
+            <select id="luFamily">
+              <option value="auto">Auto-detect (recommended)</option>
+              <option value="illustrious">Illustrious / SDXL / Pony</option>
+              <option value="anima">Anima</option>
+              <option value="krea2">Krea 2</option>
+              <option value="flux">Flux</option>
+              <option value="ltx">LTX video</option>
+              <option value="other">Other / not sure</option>
+            </select>
+          </label>
+          <label class="chk"><input type="checkbox" id="luOverwrite" /> Replace it if it already exists</label>
+          <button type="button" id="luGo" class="primary" disabled>Upload</button>
+          <button type="button" id="luClear">Clear list</button>
+        </div>
+        <div id="luStatus" class="lu-status" aria-live="polite"></div>
+        <div id="luRows" class="lu-rows"></div>
+        <details id="luLibWrap" style="margin-top:.8rem">
+          <summary><strong>Your LoRAs</strong> <span id="luLibCount" class="hint"></span></summary>
+          <div class="row" style="align-items:center">
+            <input id="luLibQ" placeholder="search" style="min-width:12rem" />
+            <button type="button" id="luLibRefresh">Refresh</button>
+          </div>
+          <p class="hint">Change a family here if a LoRA shows up for the wrong models. Remove moves the file to
+            <code>_removed</code> on the models drive; nothing is erased.</p>
+          <div id="luLib"></div>
+        </details>
+      </div>
+
+      <div class="scene-box vault-box" id="dlSearchPanel">
+        <h3 class="vault-h"><span class="vault-rune">🕯</span> The Summoning Circle</h3>
+        <p class="hint" id="dlRootHint">Download root: …</p>
+
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+          <label class="grow">Summon by link — paste a CivitAI model page URL
+            <input id="dlUrl" placeholder="https://civitai.com/models/…" />
+          </label>
+          <button type="button" id="btnDlResolve" class="primary">Summon</button>
+        </div>
+
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:.4rem">
+          <label title="Which machine receives the file. Another box downloads it itself — the file never passes through this PC.">Summon into
+            <select id="dlBox"><option value="">This PC</option></select>
+          </label>
+          <label class="chk" id="dlAllBoxesLabel"
+                 title="Send this model to this PC and every other box that can take it. Boxes that already have it are skipped, and a copy already on this PC does not stop the others.">
+            <input type="checkbox" id="dlAllBoxes" /> all boxes
+          </label>
+          <label>Source
+            <select id="dlSource">
+              <option value="civitai">CivitAI</option>
+              <option value="huggingface">HuggingFace</option>
+            </select>
+          </label>
+          <label class="grow">Search
+            <input id="dlQuery" placeholder="model name, e.g. detailer…" />
+          </label>
+          <label>Family
+            <select id="dlFamily">
+              <option value="">any</option>
+              <option value="illustrious">Illustrious / SDXL</option>
+              <option value="anima">Anima (hard gate)</option>
+              <option value="fluxkrea2">Flux / Krea</option>
+              <option value="ltx">LTX</option>
+            </select>
+          </label>
+          <label>Type
+            <select id="dlType">
+              <option value="">any</option>
+              <option value="LORA">LoRA</option>
+              <option value="Checkpoint">Checkpoint</option>
+              <option value="TextualInversion">Embedding</option>
+              <option value="VAE">VAE</option>
+            </select>
+          </label>
+          <label class="chk"><input id="dlNsfw" type="checkbox" checked /> NSFW</label>
+          <button type="button" id="btnDlSearch" class="primary">Search</button>
+          <button type="button" id="btnDlRefreshScan">Refresh model scan</button>
+        </div>
+        <pre id="dlSearchLog" class="log compact"></pre>
+        <div id="dlResults" class="dl-results"></div>
+        <h3 class="vault-h" style="margin-top:1rem"><span class="vault-rune">⚗</span> Active rituals <span class="hint">— current downloads</span></h3>
+        <div id="dlJobs" class="dl-jobs"></div>
+        <h3 class="vault-h" style="margin-top:1rem"><span class="vault-rune">🪦</span> Completed rituals <span class="hint">— finished downloads</span></h3>
+        <div id="dlJobsDone" class="dl-jobs"></div>
+      </div>
+
+            <details class="vault-extras">
+              <summary>Illustrious extras (from manifests)</summary>
+              <div class="ltx-panels">
+          <div class="ltx-panel">
+            <h3>Illustrious extras</h3>
+            <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+              <label class="grow">Browse catalog
+                <select id="dlIllustSelect" style="min-width:18rem; max-width:100%"></select>
+              </label>
+              <label>Filter <input id="illustLoraFilter" placeholder="type to filter…" style="width:10rem" /></label>
+              <button type="button" id="btnIllustLoraRefresh">Refresh</button>
+            </div>
+            <p class="hint" id="dlIllustDetail">Select a LoRA to see its download link.</p>
+            <div id="illustLoraLinks" class="ltx-lora-links"></div>
+            <p class="hint" id="illustLoraHint2"></p>
+          </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="vault-pane" id="vault-scrying">
+            <details class="vault-extras" open>
+              <summary>LTX 2.3 extras (from manifests)</summary>
+              <div class="ltx-panels">
+          <div class="ltx-panel">
+            <h3>LTX 2.3 extras</h3>
+            <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+              <label class="grow">Browse catalog
+                <select id="dlLtxSelect" style="min-width:18rem; max-width:100%"></select>
+              </label>
+              <button type="button" id="btnDlLtxRefresh">Refresh</button>
+            </div>
+            <p class="hint" id="dlLtxDetail">Select a LoRA to see its download link.</p>
+            <div id="dlLtxLoraLinks" class="ltx-lora-links"></div>
+            <p class="hint" id="dlLtxHint"></p>
+          </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- THE WORD FORGE — the system prompts sent to the models that
+               WRITE prompts. One hard-coded file per kind meant one style for
+               everyone; these are named, switchable and editable. -->
+          <div class="vault-pane" id="vault-prompts">
+            <div class="scene-box vault-box">
+              <h3 class="vault-h"><span class="vault-rune">✍</span> The Word Forge</h3>
+              <p class="hint">Instructions given to the models that write your prompts.
+                <strong>Video</strong> turns a still into an LTX motion prompt.
+                <strong>Still</strong> writes scenes for The Mountain, Transmute and
+                Storyboard — Quick Conjure is unaffected, you write those yourself.</p>
+
+              <div class="row wf-kind-row">
+                <label>Prompt set
+                  <select id="wfKind">
+                    <option value="vision">🎞 Video — motion prompts (LTX)</option>
+                    <option value="still">🖼 Still — scene prompts (The Mountain)</option>
+                  </select>
+                </label>
+                <label class="grow">In use
+                  <select id="wfActive"></select>
+                </label>
+                <span class="hint" id="wfStatus"></span>
+              </div>
+
+              <div class="wf-layout">
+                <div class="wf-list-col">
+                  <div id="wfList" class="wf-list"></div>
+                  <div class="row wf-list-actions">
+                    <button type="button" id="btnWfNew">＋ New</button>
+                    <button type="button" id="btnWfDuplicate">⧉ Duplicate</button>
+                    <button type="button" id="btnWfDelete" class="danger">✖ Delete</button>
+                  </div>
+                </div>
+                <div class="wf-edit-col">
+                  <label>Name
+                    <input id="wfName" type="text" placeholder="e.g. Anime Motion" />
+                  </label>
+                  <label id="wfPrefixLabel" title="Words that are put at the very FRONT of every prompt this style writes, whatever the model does. Leave blank for none. Only used by the Still styles.">Always start the prompt with <span class="hint">(optional)</span>
+                    <input id="wfPrefix" type="text" placeholder="e.g. painterly illustration with visible brush strokes of," />
+                  </label>
+                  <label class="grow">Prompt text
+                    <textarea id="wfBody" rows="16" spellcheck="false"
+                      placeholder="What the model is told before it writes…"></textarea>
+                  </label>
+                  <div class="row">
+                    <button type="button" id="btnWfSave" class="primary">💾 Save</button>
+                    <button type="button" id="btnWfUseIt">✔ Use this one</button>
+                    <button type="button" id="btnWfRevert">↺ Revert</button>
+                    <span class="hint" id="wfDirty"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- THE SPAWNING POOL — nothing you destroy is gone straight away.
+               Deleting moves the picture and its sidecar here; they wait out
+               the keep window, then go for good on their own. -->
+          <div class="vault-pane" id="vault-spawning">
+            <div class="scene-box vault-box">
+              <h3 class="vault-h"><span class="vault-rune">🌀</span> The Spawning Pool</h3>
+              <p class="hint">Everything you destroy sinks here first. Bring it back to
+                exactly where it came from, or send it under for good. Anything left
+                past the keep window dissolves on its own.</p>
+              <div class="row">
+                <label class="pool-keep">Keep for
+                  <input id="recycleKeepDays" type="number" min="1" max="365" step="1" />
+                  <span>days</span>
+                </label>
+                <button type="button" id="btnRecycleSaveDays">Save</button>
+                <span class="hint" id="recycleStats"></span>
+              </div>
+              <div class="row">
+                <button type="button" id="btnRecycleRefresh">Refresh</button>
+                <button type="button" id="btnRecycleSelectAll">Select all</button>
+                <button type="button" id="btnRecycleClearSel">Clear selection</button>
+                <button type="button" id="btnRecycleRestore" class="primary">♻ Restore selected</button>
+                <button type="button" id="btnRecyclePurge" class="danger">💀 Delete forever</button>
+                <button type="button" id="btnRecycleEmpty" class="danger">🌀 Drain the pool</button>
+              </div>
+              <p class="hint" id="recycleHint">Click a row to select it. Ctrl-click to add to the selection.</p>
+              <div id="recycleList" class="recycle-list"></div>
+            </div>
+          </div>
+
+          <div class="vault-pane" id="vault-people"></div>
+
+          <div class="vault-pane" id="vault-storage"></div>
+
+          <div class="vault-pane" id="vault-decrees">
+            <div class="scene-box vault-box">
+              <h3 class="vault-h"><span class="vault-rune">📜</span> The Record</h3>
+              <p class="hint">What the machine did to itself — VRAM freed, GPU bounced, engines recycled.
+                Newest first. This is the place to look when a render comes out wrong.</p>
+              <div class="row">
+                <button type="button" id="btnEventsRefresh">Refresh</button>
+                <button type="button" id="btnEventsClear">Clear the record</button>
+                <span class="hint" id="eventsHint"></span>
+              </div>
+              <pre id="eventsLog" class="log" style="max-height:16rem"></pre>
+            </div>
+
+            <div class="scene-box vault-box">
+              <h3 class="vault-h"><span class="vault-rune">⚖</span> Decrees</h3>
+              <p class="hint">House rules. These stick across restarts.</p>
+          <label class="chk vault-pref" title="When off, files are destroyed instantly with no confirmation — the 'Don't warn me again' checkbox turns this off">
+            <input id="prefDeleteWarn" type="checkbox" checked /> 💀 Ask before destroying files
+          </label>
+          <label class="chk vault-pref" title="Cancelling a run/render requires a click-and-drag slide to confirm (cat-proof). Off = cancel buttons act instantly.">
+            <input id="prefSlideCancel" type="checkbox" checked /> 🛑 Slide-to-cancel
+          </label>
+          <label class="chk vault-pref" title="Before every generation, check whether Hermes (Qwen3.8) is holding the GPU and offer to blast it. The Forge's own Qwen3.6 is never touched.">
+            <input id="prefHermesGate" type="checkbox" checked /> ⚡ Warn when Hermes holds the GPU
+          </label>
+          <label class="chk vault-pref" title="After every video gen, reset the Windows display driver (Win+Ctrl+Shift+B) instead of rebooting the PC, then recycle ComfyUI. Clears the driver state that makes later renders come out rainbow. Costs a model reload each time.">
+            <input id="prefGpuBounce" type="checkbox" /> 🗲 Bounce GPU driver after video
+          </label>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- CHARACTER -->
+    <section id="tab-character" class="tab">
+      <div class="row">
+        <span id="charState" class="badge">…</span>
+        <button id="btnLock" class="primary">Lock</button>
+        <button id="btnUnlock">Unlock</button>
+        <button id="btnSaveChar">Save fields</button>
+      </div>
+      <label>Display name (gallery files)
+        <input id="display_name" />
+      </label>
+      <label>Enhancers (base stack — not counted in AI 2+1)
+        <textarea id="enhancers" rows="3"></textarea>
+      </label>
+      <label>Quality<textarea id="quality" rows="2"></textarea></label>
+      <label>Character<textarea id="character" rows="3"></textarea></label>
+      <label>Eyes<textarea id="eyes" rows="2"></textarea></label>
+      <label>Hair<textarea id="hair" rows="2"></textarea></label>
+      <label>Face<textarea id="face" rows="3"></textarea></label>
+      <label>Negative<textarea id="negative_base" rows="2"></textarea></label>
+    </section>
+  </main>
+
+  <!-- Global overlays: work from ANY tab (Generate, Gallery, …) -->
+  <!-- Expand finished (or any) still — not a download -->
+  <div id="imgLightbox" class="img-lightbox hidden" role="dialog" aria-modal="true" hidden>
+    <button type="button" class="img-lightbox-close" id="imgLightboxClose" title="Close">×</button>
+    <div class="img-lb-stage" id="imgLbStage">
+      <button type="button" class="img-lb-nav img-lb-prev" id="imgLbPrev" title="Previous (←)" style="display:none">‹</button>
+      <img id="imgLightboxImg" alt="Expanded preview" />
+      <button type="button" class="img-lb-nav img-lb-next" id="imgLbNext" title="Next (→)" style="display:none">›</button>
+    </div>
+    <div class="img-lb-actions" id="imgLbActions" style="display:none">
+      <button type="button" id="imgLbDownload">⬇ Download</button>
+      <button type="button" id="imgLbDestroy" class="danger">💀 Destroy</button>
+    </div>
+    <div class="img-lightbox-cap" id="imgLightboxCap"></div>
+  </div>
+  <!-- In-app dialog: all confirmations live here, never a browser popup -->
+  <div id="delConfirm" class="del-confirm hidden" role="dialog" aria-modal="true" hidden>
+    <div class="del-confirm-card">
+      <h3 id="delConfirmTitle">🌀 Into the Spawning Pool?</h3>
+      <img id="delConfirmArt" class="del-confirm-art" alt="" style="display:none" />
+      <pre id="delConfirmMsg"></pre>
+      <input id="delConfirmInput" class="del-confirm-input" style="display:none" autocomplete="off" />
+      <label class="chk del-confirm-nowarn" id="delConfirmNoWarnRow">
+        <input id="delConfirmNoWarn" type="checkbox" /> Don't warn me again
+      </label>
+      <div class="slide-confirm" id="delConfirmSlide" style="display:none">
+        <div class="slide-track" id="slideTrack">
+          <div class="slide-fill" id="slideFill"></div>
+          <span class="slide-label" id="slideLabel">slide to cancel ⟶</span>
+          <div class="slide-knob" id="slideKnob">💀</div>
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:.5rem">
+        <button type="button" id="delConfirmCancel">Spare it</button>
+        <button type="button" id="delConfirmOk" class="danger">Destroy</button>
+      </div>
+    </div>
+  </div>
+  <!-- Box-switch loading card. Non-blocking: it never covers the picker, so
+       you can still change your mind or switch away while it loads. -->
+  <!-- Upload into the gallery. Destination is chosen here rather than
+       assumed, so a picture lands where you want it the first time. -->
+  <div id="galUploadBox" class="gal-upload-box" hidden>
+    <div class="gal-upload-card">
+      <h3>⬆ Upload into the gallery</h3>
+      <p class="hint">Pictures and clips. They are filed exactly like a render, so
+        the date and character filters find them.</p>
+
+      <label>Files
+        <input id="galUploadFiles" type="file" multiple
+          accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.webm,.mkv,.mov" />
+      </label>
+
+      <label>Destination
+        <select id="galUploadDest">
+          <option value="">📅 Unsorted — just the date folder</option>
+          <option value="__new__">✨ A new character…</option>
+        </select>
+      </label>
+
+      <label id="galUploadNewWrap" hidden>New character name
+        <input id="galUploadNew" type="text" list="qgCharacterList" autocomplete="off"
+          placeholder="e.g. Michelle" />
+      </label>
+
+      <label class="chk" title="Use each file's own last-modified date, so old pictures land in the day they were made rather than today">
+        <input id="galUploadKeepDate" type="checkbox" checked /> Keep each file's own date
+      </label>
+
+      <p class="hint" id="galUploadWhere"></p>
+      <div class="row" style="justify-content:flex-end;gap:.5rem">
+        <button type="button" id="btnGalUploadCancel">Cancel</button>
+        <button type="button" id="btnGalUploadGo" class="primary">⬆ Upload</button>
+      </div>
+      <p class="hint" id="galUploadStatus"></p>
+    </div>
+  </div>
+
+  <div id="instLoading" class="inst-loading" hidden>
+    <img class="inst-loading-art" src="/static/img/loading.webp" alt=""
+         onerror="this.remove()" />
+    <div class="inst-loading-body">
+      <strong id="instLoadingTitle">Rousing the box…</strong>
+      <span class="hint" id="instLoadingMsg">fetching its models</span>
+      <div class="inst-loading-bar"><span></span></div>
+      <button type="button" id="instLoadingRetry" class="primary" hidden>Try again</button>
+      <button type="button" id="instLoadingClose" hidden>Dismiss</button>
+    </div>
+  </div>
+
+  <!-- In-app toasts (replaces alert()) -->
+  <div id="skToasts" class="sk-toasts"></div>
+  <!-- Custom context menu for image thumbs (finished pane + gallery) -->
+  <div id="growCtxMenu" class="img-ctx-menu hidden" hidden>
+    <button type="button" data-act="play">Play it big</button>
+    <button type="button" data-act="grow">Grow just this one</button>
+    <button type="button" data-act="download">Download</button>
+    <button type="button" data-act="reveal">Open location</button>
+    <button type="button" data-act="copypath">Copy path</button>
+    <button type="button" data-act="delete" class="ctx-danger">Destroy file…</button>
+  </div>
+
+  <div id="imgCtxMenu" class="img-ctx-menu hidden" hidden>
+    <button type="button" data-act="expand">Expand</button>
+    <button type="button" data-act="copypromptonly">Copy prompt</button>
+    <button type="button" data-act="copyprompt">Copy detailed prompt</button>
+    <button type="button" data-act="upscale" title="Opens Monster Lab, where you pick 2x or 4x">Upscale…</button>
+    <button type="button" data-act="toqc">Send to Quick Conjure</button>
+    <button type="button" data-act="tolab">Send to Repair Bay</button>
+    <button type="button" data-act="togrow">Send to Monster Lab</button>
+    <button type="button" data-act="toltx">Send to LTX Anim</button>
+    <button type="button" data-act="tosb">Send to Storyboard</button>
+    <button type="button" data-act="download">Download</button>
+    <button type="button" data-act="reveal">Open location</button>
+    <button type="button" data-act="remove">Remove from preview</button>
+    <button type="button" data-act="delete" class="ctx-danger">Destroy file…</button>
+  </div>
+  <script src="/static/app.js?v=20261201-rushfile"></script>
+  <script src="/static/multiuser.js?v=20261027-2"></script>
+  <script src="/static/storage.js?v=1"></script>
+  <script src="/static/update.js?v=1"></script>
+</body>
+</html>
+

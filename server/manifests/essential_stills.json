@@ -1,0 +1,134 @@
+{
+  "id": "essential_stills",
+  "label": "Essential Illustrious stills",
+  "estimated_gb": 35,
+  "items": [
+    {
+      "id": "ckpt_illustrious_1",
+      "name": "Illustrious checkpoint (slot 1)",
+      "category": "checkpoints",
+      "subdir": "checkpoints/illustrious",
+      "filename": null,
+      "url": "https://civitai.red/api/download/models/2945776?fileId=2824968",
+      "required": true,
+      "notes": "Rename after download if needed; doctor checks folder non-empty"
+    },
+    {
+      "id": "ckpt_illustrious_2",
+      "name": "Illustrious checkpoint (slot 2)",
+      "category": "checkpoints",
+      "subdir": "checkpoints/illustrious",
+      "filename": null,
+      "url": "https://civitai.red/api/download/models/2814977?fileId=2700932",
+      "required": true
+    },
+    {
+      "id": "ckpt_illustrious_3",
+      "name": "Illustrious checkpoint (slot 3)",
+      "category": "checkpoints",
+      "subdir": "checkpoints/illustrious",
+      "filename": null,
+      "url": "https://civitai.red/api/download/models/3052259?fileId=2931100",
+      "required": true
+    },
+    {
+      "id": "lora_anime_detailer",
+      "name": "Anime_Detailer",
+      "category": "loras",
+      "subdir": "loras/illustrious",
+      "filename": "Anime_Detailer.safetensors",
+      "url": "https://civitai.red/api/download/models/1750914?fileId=1651647",
+      "required": true,
+      "notes": "Civitai model 1547435 v1750914; civitai_file=8be1e5d2cc7cd938037337603fb51565.safetensors",
+      "page": "https://civitai.red/models/1547435?modelVersionId=1750914"
+    },
+    {
+      "id": "lora_hyperrealistic",
+      "name": "Hyperrealistic_illustrious",
+      "category": "loras",
+      "subdir": "loras/illustrious",
+      "filename": "Hyperrealistic_illustrious.safetensors",
+      "url": "https://civitai.red/api/download/models/1914557?fileId=1813028",
+      "required": true,
+      "page": "https://civitai.red/models/626603?modelVersionId=1914557",
+      "notes": "Civitai model 626603 v1914557"
+    },
+    {
+      "id": "lora_eye_focus",
+      "name": "eye_focus_illus",
+      "category": "loras",
+      "subdir": "loras/illustrious",
+      "filename": "eye_focus_illus.safetensors",
+      "url": "https://civitai.red/api/download/models/1468284?fileId=1369587",
+      "required": true,
+      "page": "https://civitai.red/models/1300857?modelVersionId=1468284",
+      "notes": "Civitai model 1300857 v1468284"
+    },
+    {
+      "id": "detailer_ultralytics_pack",
+      "name": "Ultralytics detailers (full de-duped library)",
+      "category": "ultralytics",
+      "subdir": "ultralytics",
+      "filename": null,
+      "url": null,
+      "required": true,
+      "expand_all": true,
+      "manifest": "ultralytics_detailers.json",
+      "notes": "Full de-duped Ultralytics detailer library (bbox+segm). expand_all pulls all items with URLs from ultralytics_detailers.json. Required for Detail tab."
+    },
+    {
+      "id": "emb_lazypos",
+      "name": "Lazy lazypos (Illustrious)",
+      "category": "embeddings",
+      "subdir": "embeddings/Lazy",
+      "filename": "lazypos.safetensors",
+      "url": "https://civitai.red/api/download/models/1833157?fileId=1733353",
+      "required": true,
+      "notes": "From Lazy Embeddings pack model 1302719 \u2014 see manifests/embeddings_lazy.json"
+    },
+    {
+      "id": "emb_lazyneg",
+      "name": "Lazy lazyneg (Illustrious)",
+      "category": "embeddings",
+      "subdir": "embeddings/Lazy",
+      "filename": "lazyneg.safetensors",
+      "url": "https://civitai.red/api/download/models/2121199?fileId=2015394",
+      "required": false,
+      "notes": "Negative embed from same Lazy pack"
+    },
+    {
+      "id": "emb_lazy_pack",
+      "name": "Lazy Embeddings full pack (optional extras)",
+      "category": "embeddings",
+      "subdir": "embeddings/Lazy",
+      "filename": null,
+      "url": null,
+      "required": false,
+      "manifest": "embeddings_lazy.json",
+      "notes": "Expand for lazyhand/lazynsfw/lazyup/etc. Character pack needs lazypos."
+    },
+    {
+      "id": "emb_wai",
+      "name": "WaiIL25PosC",
+      "category": "embeddings",
+      "subdir": "embeddings",
+      "filename": "WaiIL25PosC.safetensors",
+      "url": "https://civitai.red/api/download/models/1159926?fileId=1065070",
+      "required": true,
+      "page": "https://civitai.red/models/1034167?modelVersionId=1159926",
+      "notes": "From Semi-real anime style pack model 1034167 (Positive_Color). Trigger embedding:WaiIL25PosC. See manifests/embeddings_wai.json",
+      "manifest": "embeddings_wai.json"
+    },
+    {
+      "id": "emb_ffrince_pack",
+      "name": "FFrince NSFW embeddings (full set)",
+      "category": "embeddings",
+      "subdir": "embeddings/FFrince",
+      "filename": null,
+      "url": null,
+      "required": true,
+      "notes": "Full link list: manifests/embeddings_ffrince.json (143 TextualInversion embeds). Build can expand this pack from that manifest.",
+      "manifest": "embeddings_ffrince.json"
+    }
+  ]
+}

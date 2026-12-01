@@ -1,0 +1,48 @@
+# THE FORGE: QUICK CONJURE PROMPT BATCH (text template)
+#
+# Fill this in. Then either:
+#   - upload it on the Quick Conjure tab (📥 Import prompts from a file), or
+#   - give it to Claude with the "forge-prompt-import" skill (and forge_model_and_lora_list.txt) to get the JSON file.
+#
+# RULES
+#   * Lines that start with # are notes and are ignored.
+#   * A line with only --- separates one prompt from the next.
+#   * EVERY prompt becomes its OWN job in the queue.
+#   * The first block says "defaults: yes". Its values apply to every prompt unless a prompt sets its own.
+#   * Only "prompt" is required. A field you leave out uses the setting on the Forge page.
+#   * Put the fields at the top of a block, then the prompt text (or write it as "prompt: ...").
+#   * loras: name:weight, name:weight    ("loras: none" = no LoRA for that prompt, even if defaults has some)
+#   * count = how many pictures of that prompt (1 to 32).  size can be written 896x1152 or as width/height.
+#
+# FIELDS: prompt, negative, count, seed, checkpoint, loras, character, size (or width + height), steps, cfg,
+#         face_redraw (yes/no), face_strength, face_prompt, face_model
+
+defaults: yes
+checkpoint: krea_2_anime_v1.4_fp8.safetensors
+loras: gothgirlface-krea-2-base-epoch-10:1
+character: MyCharacter
+negative: lowres, blurry, watermark
+size: 896x1152
+steps: 8
+cfg: 1
+count: 1
+face_redraw: no
+---
+FIRST PROMPT: write the whole prompt here. It can wrap onto more lines.
+---
+count: 3
+seed: 12345
+loras: another-lora-name:0.7
+SECOND PROMPT with its own settings: 3 pictures, a fixed seed and a different LoRA.
+---
+loras: none
+character: OtherFolder
+size: 832x1216
+THIRD PROMPT: no LoRA at all, saved in another character folder, different size.
+---
+checkpoint: another_model_fp8.safetensors
+cfg: 4
+steps: 28
+face_redraw: yes
+face_strength: 0.4
+FOURTH PROMPT: a different model, with face repaint.

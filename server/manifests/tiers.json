@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "notes": "VRAM recommendations are soft — user may always choose Essential or Full LTX.",
+  "tiers": {
+    "demo": {
+      "id": "demo",
+      "label": "Demo / smoke (UI only)",
+      "description": "Python deps, tags DB, dry-run generation. No large model downloads. Best first check that the app runs.",
+      "includes_ltx": false,
+      "estimated_gb": 0.5,
+      "min_vram_gb_recommend": 0,
+      "pack_files": []
+    },
+    "essential": {
+      "id": "essential",
+      "label": "Essential (stills + vision)",
+      "description": "Illustrious checkpoints (3), locked LoRAs, Lazy/Wai/FFrince embeddings, full Ultralytics detailer pack (bbox+segm), and required vision stack (HW-picked ≤4B Gemma + mmproj + llama-server). Real stills + Detail + evolve/caption. LTX video not included.",
+      "includes_ltx": false,
+      "includes_vision": true,
+      "includes_detailers": true,
+      "estimated_gb": 31,
+      "estimated_gb_note": "~21–23 GiB stills + ~2.5 GiB ultralytics + ~4–6 GiB vision (E2B/E4B quant by VRAM/RAM). Disk free: leave 35+ GB. Pip also installs ultralytics; build installs llama-server.",
+      "min_vram_gb_recommend": 8,
+      "pack_files": ["essential_stills.json", "essential_vision.json"]
+    },
+    "full_ltx": {
+      "id": "full_ltx",
+      "label": "Full LTX (stills + video + vision)",
+      "description": "Everything in Essential (detailers + vision + llama-server) plus LTX 2.3 GGUF, text encoders, VAE, and locked LTX LoRAs.",
+      "includes_ltx": true,
+      "includes_vision": true,
+      "includes_detailers": true,
+      "estimated_gb": 65,
+      "estimated_gb_note": "~56 GiB LTX+stills + ~2.5 GiB detailers + ~4–6 GiB vision (same HW pick as essential). Disk free: leave 70+ GB.",
+      "min_vram_gb_recommend": 12,
+      "pack_files": ["essential_stills.json", "essential_ltx.json", "essential_vision.json"]
+    }
+  },
+  "vram_guidance": [
+    {"max_vram_gb": 6, "recommend": "demo", "message": "Under 6 GB VRAM: start with Demo. Essential stills may work at lower res; Full LTX is optional and may be slow or OOM."},
+    {"max_vram_gb": 10, "recommend": "essential", "message": "6–10 GB: Essential stills recommended. Full LTX is optional (try lower resolution / Q4 only)."},
+    {"max_vram_gb": 16, "recommend": "essential", "message": "10–16 GB: Essential or Full LTX both viable; Full LTX may need reduced frame length."},
+    {"max_vram_gb": 999, "recommend": "full_ltx", "message": "16 GB+: Full LTX is comfortable for short I2V clips."}
+  ]
+}

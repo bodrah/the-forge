@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app is for your own Forge, on your own machine, and there is
+  no way to know its address ahead of time — it might be 192.168.1.50, a
+  hostname on their VPN, or anything else. So plain http has to be allowed.
+
+  That is the same trust model as the Forge itself: it has no HTTPS and is meant
+  to be reached only over a private network or a VPN such as Tailscale. Do not
+  point this app at a Forge across the open internet.
+
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

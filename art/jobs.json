@@ -1,0 +1,401 @@
+[
+ {
+  "svg": "svg/logo.svg",
+  "out": "server/prompt_factory/web/static/img/favicon.png",
+  "w": 128,
+  "h": 128,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "server/prompt_factory/web/static/img/pwa/icon-180.png",
+  "w": 180,
+  "h": 180,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "server/prompt_factory/web/static/img/pwa/icon-192.png",
+  "w": 192,
+  "h": 192,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "server/prompt_factory/web/static/img/pwa/icon-512.png",
+  "w": 512,
+  "h": 512,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "desktop/art/favicon.png",
+  "w": 128,
+  "h": 128,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/drawable/forge_mark.png",
+  "w": 180,
+  "h": 180,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/drawable/login_mark.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+  "w": 48,
+  "h": 48,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+  "w": 72,
+  "h": 72,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+  "w": 96,
+  "h": 96,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+  "w": 144,
+  "h": 144,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo.svg",
+  "out": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "w": 192,
+  "h": 192,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo_round.svg",
+  "out": "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+  "w": 48,
+  "h": 48,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo_round.svg",
+  "out": "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+  "w": 72,
+  "h": 72,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo_round.svg",
+  "out": "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+  "w": 96,
+  "h": 96,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo_round.svg",
+  "out": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+  "w": 144,
+  "h": 144,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/logo_round.svg",
+  "out": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+  "w": 192,
+  "h": 192,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/launcher_fg.svg",
+  "out": "android/app/src/main/res/drawable/ic_launcher_foreground.png",
+  "w": 432,
+  "h": 432,
+  "fmt": "png"
+ },
+ {
+  "svg": "svg/hero.svg",
+  "out": "server/prompt_factory/web/static/img/hero.webp",
+  "w": 1216,
+  "h": 832,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/hero.svg",
+  "out": "desktop/art/hero.webp",
+  "w": 1216,
+  "h": 832,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/backdrop.svg",
+  "out": "android/app/src/main/res/drawable/login_backdrop.webp",
+  "w": 1152,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/mascot_idle.svg",
+  "out": "server/prompt_factory/web/static/img/mascot_idle.webp",
+  "w": 768,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/mascot_idle.svg",
+  "out": "desktop/art/mascot_idle.webp",
+  "w": 768,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/mascot_working.svg",
+  "out": "server/prompt_factory/web/static/img/mascot_working.webp",
+  "w": 768,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/mascot_laugh.svg",
+  "out": "server/prompt_factory/web/static/img/mascot_laugh.webp",
+  "w": 768,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/mascot_empty.svg",
+  "out": "server/prompt_factory/web/static/img/mascot_empty.webp",
+  "w": 768,
+  "h": 768,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/loading.svg",
+  "out": "server/prompt_factory/web/static/img/loading.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/fail.svg",
+  "out": "server/prompt_factory/web/static/img/fail.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/banish.svg",
+  "out": "server/prompt_factory/web/static/img/banish.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/llm_offline.svg",
+  "out": "server/prompt_factory/web/static/img/llm_offline.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/evolve_sigil.svg",
+  "out": "server/prompt_factory/web/static/img/evolve_sigil.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/evolve_sigil.svg",
+  "out": "desktop/art/evolve_sigil.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/eye_open.svg",
+  "out": "server/prompt_factory/web/static/img/eye_open.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/eye_closed.svg",
+  "out": "server/prompt_factory/web/static/img/eye_closed.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/lock_open.svg",
+  "out": "server/prompt_factory/web/static/img/lock_open.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/lock_closed.svg",
+  "out": "server/prompt_factory/web/static/img/lock_closed.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/gear.svg",
+  "out": "server/prompt_factory/web/static/img/gear.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/gear.svg",
+  "out": "desktop/art/gear.webp",
+  "w": 512,
+  "h": 512,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/monster_grow.svg",
+  "out": "server/prompt_factory/web/static/img/monster_grow.webp",
+  "w": 1832,
+  "h": 804,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/monster_grow.svg",
+  "out": "desktop/art/monster_grow.webp",
+  "w": 1832,
+  "h": 804,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_keys.svg",
+  "out": "server/prompt_factory/web/static/img/vault/keys.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_outposts.svg",
+  "out": "server/prompt_factory/web/static/img/vault/outposts.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_grimoire.svg",
+  "out": "server/prompt_factory/web/static/img/vault/grimoire.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_scrying.svg",
+  "out": "server/prompt_factory/web/static/img/vault/scrying.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_spawning.svg",
+  "out": "server/prompt_factory/web/static/img/vault/spawning.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_users.svg",
+  "out": "server/prompt_factory/web/static/img/vault/users.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_storage.svg",
+  "out": "server/prompt_factory/web/static/img/vault/storage.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/vault_decrees.svg",
+  "out": "server/prompt_factory/web/static/img/vault/decrees.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_mountain.svg",
+  "out": "android/app/src/main/res/drawable/tab_mountain.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_conjure.svg",
+  "out": "android/app/src/main/res/drawable/tab_conjure.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_queue.svg",
+  "out": "android/app/src/main/res/drawable/tab_queue.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_gallery.svg",
+  "out": "android/app/src/main/res/drawable/tab_gallery.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_lab.svg",
+  "out": "android/app/src/main/res/drawable/tab_lab.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_anim.svg",
+  "out": "android/app/src/main/res/drawable/tab_anim.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_t2v.svg",
+  "out": "android/app/src/main/res/drawable/tab_t2v.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/tab_vault.svg",
+  "out": "android/app/src/main/res/drawable/tab_vault.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ },
+ {
+  "svg": "svg/ic_transmute.svg",
+  "out": "android/app/src/main/res/drawable/ic_transmute.webp",
+  "w": 256,
+  "h": 256,
+  "fmt": "webp"
+ }
+]

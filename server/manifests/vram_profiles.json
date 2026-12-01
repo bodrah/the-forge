@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "notes": "Component-level VRAM tiers (outline §3). Animation backend: LTX only. UI greys out unavailable combos.",
+  "tiers": [
+    {
+      "id": "vram_8",
+      "max_vram_gb": 8,
+      "label": "8 GB",
+      "image_profiles": ["illustrious", "anima"],
+      "anim_backends": ["ltx"],
+      "text_encoder_placement": "gpu_if_fits",
+      "force_tiled_vae": true,
+      "force_model_unload": true
+    },
+    {
+      "id": "vram_12",
+      "max_vram_gb": 12,
+      "label": "12 GB",
+      "image_profiles": ["illustrious", "anima", "fluxkrea2"],
+      "anim_backends": ["ltx"],
+      "text_encoder_placement": "gpu_if_fits",
+      "force_tiled_vae": true,
+      "force_model_unload": true
+    },
+    {
+      "id": "vram_16",
+      "max_vram_gb": 16,
+      "label": "16 GB",
+      "image_profiles": ["illustrious", "anima", "fluxkrea2"],
+      "anim_backends": ["ltx"],
+      "text_encoder_placement": "gpu",
+      "force_tiled_vae": false,
+      "force_model_unload": false
+    },
+    {
+      "id": "vram_24",
+      "max_vram_gb": 999,
+      "label": "24 GB+",
+      "image_profiles": ["illustrious", "anima", "fluxkrea2"],
+      "anim_backends": ["ltx"],
+      "text_encoder_placement": "gpu",
+      "force_tiled_vae": false,
+      "force_model_unload": false
+    }
+  ]
+}

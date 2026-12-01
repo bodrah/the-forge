@@ -1,0 +1,335 @@
+# The Forge — example config. The installer copies this to config.yaml and fills in your paths.
+
+paths:
+  # Primary Comfy models folder (or shared models root)
+  comfy_models: models
+  # ComfyUI HTTP API (start Comfy first for live gens)
+  comfy_url: http://127.0.0.1:8188
+  # Model roots to scan (add more drives as needed)
+  model_roots:
+    - models
+  db: data/factory.db
+  tag_lists_dir: data/tag_lists
+  outputs: outputs
+  character_file: data/character.yaml
+  llm_dir: models/llm_gguf
+
+# Web UI bind address
+# Default: local only. For remote access on your private network, install Tailscale
+# (or similar VPN) and set host to your machine's Tailscale IPv4, e.g. serve.host: "100.x.x.x"
+# or use host: "auto" / "tailscale" to pick it at startup when the Tailscale CLI is installed.
+serve:
+  host: "127.0.0.1"
+  port: 7860
+
+output:
+  format: webp
+  webp:
+    lossless: true
+    quality: 100
+    method: 6
+  keep_temp_png: false
+
+batch:
+  jobs_per_round: 10
+  images_per_job: 4
+
+ai_limits:
+  max_loras: 2
+  max_embeddings: 1
+
+# NSFW: prioritize FFrince concept embeddings with action LoRAs
+nsfw_assist:
+  ffrince:
+    enabled: true
+    roots:
+      - models/embeddings/FFrince
+    max_embeddings: 1
+    prioritize_over_other_ai_emb: true
+
+character:
+  unlock_policy: after_round_complete
+
+# Downloads tab (outline §4) — keys optional here; prefer env or data/download_keys.json
+# Do NOT commit real tokens.
+downloads:
+  # civitai_api_key: ""
+  # hf_token: ""
+  # Where downloads go (a ComfyUI models folder)
+  models_root: models
+  max_concurrent: 2
+  nsfw: true
+
+scan:
+  on_open: true
+  skip_unchanged: true
+  hash_on_change: false
+  watch_dirs:
+    - loras
+    - embeddings
+  base_model_hints:
+    illustrious: illustrious
+    Illustrious: illustrious
+    anima: anima
+    Anima: anima
+    sdxl: sdxl
+    SDXL: sdxl
+
+tags:
+  # Imported merged CSV uses source name "merged"; include it for autocomplete.
+  sources:
+    - merged
+    - danbooru
+    - e621
+  files: []
+  autocomplete_limit: 30
+  validate_llm_tags: true
+  unknown_tag_policy: allow_with_warning
+
+# Essential on essential/full_ltx packs — build overwrites paths with HW-picked ≤4B model
+llm:
+  provider: llama_server
+  # Prefer 8088 if 8080 is taken by other apps on the host
+  base_url: http://127.0.0.1:8088/v1
+  server_host: "127.0.0.1"   # keep LLM local; only expose PF UI if you choose Tailscale
+  server_exe: bin/llama-server.exe   # installed by build (required)
+  model: ""   # filled by build: Gemma E2B/E4B quant chosen from VRAM/RAM
+  gguf_path: models/llm_gguf/   # build sets full path to picked GGUF
+  mmproj_path: models/llm_gguf/ # build sets matching mmproj
+  enable_mmproj: true           # vision caption / LTX prompts
+  n_gpu_layers: 99
+  ctx_size: 8192
+  start_timeout: 180
+  # After each completed round, mutate job scenes before next round
+  auto_evolve_between_rounds: true
+  sampling:
+    temperature: 0.55
+    top_k: 64
+    top_p: 0.9
+    min_p: 0.05
+    repeat_penalty: 1.1
+  max_tokens: 400
+  max_category_changes: 3
+
+# LTX 2.3 I2V — verified against:
+#   C:\ComfyUI\user\default\workflows\LTX23_I2V_Master_UI.json
+ltx:
+  enabled: true
+  # Auto-tune GGUF pick / max_long / length / post_scale / VAE tiles from free VRAM
+  # (8GB profile follows ltx23LowVRAM pack + community: ~768 long, length 97, post_scale 1.0)
+  auto_hw: true
+  # hw_lock_geometry: true   # under i2v — keep fixed width/height/length from config
+  # hw_override: {}          # optional field overrides on LtxHwProfile
+  workflow_ui: C:\ComfyUI\user\default\workflows\LTX23_I2V_Master_UI.json
+  negative: "blurry, soft focus, out of focus, depth of field blur, motion blur, gaussian blur, low quality, morphing, distorted face, identity change, extra limbs, watermark, text, logo, jitter, oversaturated, mushy details, plastic skin"
+  timeout_sec: 1800
+  # Preferred UnetLoaderGGUF — may be swapped by auto_hw if a better quant is on disk
+  model:
+    name: DasiwaLTX23_dragonleapV4.gguf
+    comfy_name: LTX-2.3/DasiwaLTX23_dragonleapV4.gguf
+    abs_path: C:\ComfyUI\models\diffusion_models\LTX-2.3\DasiwaLTX23_dragonleapV4.gguf
+    quant: Q4_K_M
+  # From DualCLIPLoader node "4. LTX Dual CLIP (gemma + projection)"
+  # type=ltxv — NOT Qwen. clip_name1 + clip_name2:
+  dual_clip:
+    clip_name1: gemma_3_12B_it_fp4_mixed.safetensors
+    clip_name1_abs: C:\ComfyUI\models\text_encoders\gemma_3_12B_it_fp4_mixed.safetensors
+    clip_name2: ltx-2.3_text_projection_bf16.safetensors
+    clip_name2_abs: C:\ComfyUI\models\text_encoders\ltx-2.3_text_projection_bf16.safetensors
+    type: ltxv
+  # From VAELoader node "5. LTX Video VAE"
+  vae:
+    name: LTX23_video_vae_bf16.safetensors
+    abs_path: C:\ComfyUI\models\vae\LTX23_video_vae_bf16.safetensors
+  # LoRA stack for animated WebP (DaSiWa_LTX2LoraLoader in OmniForge; Master UI has no loader)
+  # Always-on enhancers (every I2V prompt) + optional picks from LTX LoRA DB.
+  # TOTAL cap = max_total (enhancers count toward the cap).
+  loras:
+    loader_node: DaSiWa_LTX2LoraLoader   # 12 slots available in OmniForge
+    # Always applied to every animated prompt (exact disk basenames):
+    enhancers:
+      - name: DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01
+        file: DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
+        comfy_ref: LTX-2.3/DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
+        abs_path: C:\ComfyUI\models\loras\LTX-2.3\DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
+        strength: 1.0
+        vs: 1.0
+        as: 1.0
+        is_base_stack: true
+      - name: LTX2.3_Multi_step_video_reasoning_V0.1
+        file: LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
+        comfy_ref: LTX-2.3/LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
+        abs_path: C:\ComfyUI\models\loras\LTX-2.3\LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
+        strength: 1.0
+        vs: 1.0
+        as: 1.0
+        is_base_stack: true
+    # Max LoRAs on the stack for one animated WebP (includes enhancers above)
+    max_total: 3
+    # Optional extras from SQLite assets (kind=lora, base_model=ltx / path LTX-2.3)
+    # remaining slots = max_total - len(enhancers) = 1
+    max_from_db: 1
+    use_lora_db: true
+    db_base_model: ltx
+    db_path_contains: LTX-2.3
+    # OmniForge optional distilled slot (NOT auto-enabled; counts toward max_total if enabled)
+    distilled_lora:
+      enabled: false
+      comfy_name: LTX/ltx-2.3-22b-distilled-lora-1.1_fro90_ceil72_condsafe.safetensors
+      abs_path: C:\ComfyUI\models\loras\LTX-2.3\ltx-2.3-22b-distilled-lora-1.1_fro90_ceil72_condsafe.safetensors
+      strength: 0.5
+    roots:
+      - C:\ComfyUI\models\loras\LTX-2.3
+    selected: []   # runtime/AI extras only (never duplicates enhancers)
+  # OmniForge Model Loader subgraph also references (name mapping may differ on disk):
+  dasiwa_omniforge_model_loader:
+    unet_fp8_widget: LTX2/DaSiWa-LTX23-GoldenLace-v3_fp8.safetensors  # NOT found under that exact name
+    dual_clip:
+      clip_name1: gemma_3_12B_it_fp8_e4m3fn.safetensors  # exact name missing; closest: gemma-3-12b-it-heretic-v2_fp8… or fp4_mixed
+      clip_name2: ltx-2.3_text_projection_bf16.safetensors
+      type: ltxv
+    vae_video: LTX2/LTX23_video_vae_bf16.safetensors
+    vae_audio: LTX2/LTX23_audio_vae_bf16.safetensors
+    vae_preview: LTX2/taeltx2_3.safetensors
+  # From LTXI2V_LMStudioVision node "2. ffmpeg JPEG + LM Studio Vision"
+  vision_llm:
+    provider: lm_studio
+    # widget model id string in graph (may map to a local LM Studio model name):
+    model_id: "gemma_e2b (fast)"
+    base_url: http://127.0.0.1:1234/v1
+    api_key: lm-studio
+    jpeg_long_edge: 1024
+    jpeg_q: 6
+    timeout_sec: 120
+  # Sampler / I2V geometry — default live path is 9in1 (distilled) HEVC dual delivery
+  i2v:
+    pipeline: ninein1       # ninein1 = VHS h265-mp4; master = SaveAnimatedWEBP only
+    width: 832
+    height: 1216
+    # match_source | contain | cover
+    fit_mode: match_source
+    max_long_side: null
+    length: 193             # frames @ 24fps ≈ 8s (under 10s)
+    strength: 0.7
+    frame_rate: 24.0
+    steps: 20
+    cfg: 1.0
+    sampler_name: euler
+    scheduler: simple
+    denoise: 1.0
+    model_sampling: [2.05, 0.95]
+    img_compression: 18
+    post_scale: 1.5
+  output:
+    # Dual delivery:
+    #   1) VHS video/h265-mp4 (HEVC). ensure_audio_track muxes silent AAC if needed.
+    #   2) anyVid2Awebp / anyvif2webp → animated WebP for gallery (≤4MB default)
+    format: video/h265-mp4
+    video_format: video/h265-mp4
+    pix_fmt: yuv420p10le
+    crf: 18
+    filename_prefix: VIDEO/LTX/img2vid
+    fps: 24.0
+    keep_mp4: true
+    ensure_audio_track: true
+    max_duration_sec: 10
+    max_filesize_mb: 12
+    webp_convert:
+      enabled: true
+      # auto = prefer scripts/anyVid2Awebp.bat (alias anyvif2webp.bat), else python ladder
+      method: auto
+      max_mb: 4
+      max_w: 800
+      max_h: 450
+      skip_alt_frames: false
+      quality: 80
+      bat: scripts/anyVid2Awebp.bat
+  pipeline: gallery_still -> vision -> DualCLIP -> GGUF I2V -> VHS h265-mp4 -> anyVid2Awebp WebP
+
+asset_categories:
+  - locked_stack
+  - detailer
+  - style
+  - quality
+  - character
+  - clothing
+  - outfit
+  - pose
+  - action
+  - expression
+  - setting
+  - lighting
+  - camera
+  - concept
+  - nsfw
+  - sfw
+  - composition
+  - body
+  - hair
+  - eyes
+  - other
+
+generation:
+  # Must match a name Comfy can resolve (relative to a ComfyUI models folder)
+  checkpoint: illustrious/illustrij_v21.safetensors
+  width: 832
+  height: 1216
+  steps: 28
+  cfg: 5.5
+  sampler_name: euler_ancestral
+  scheduler: normal
+  # fixed = same seeds each round; round_offset = seed_base + i + round*10000
+  seed_mode: fixed
+  timeout: 900
+
+# Gallery + Detail tab (Ultralytics → Comfy detailer)
+detail:
+  # Max simultaneous detailer models (bbox and/or segm mixed)
+  max_detailers: 2
+  kinds:
+    bbox:
+      folder: ultralytics/bbox
+      default: []
+    segm:
+      folder: ultralytics/segm
+      default:
+        - face_yolov8m.pt
+        - Eyes.pt
+  conf: 0.35
+  iou: 0.45
+  max_detections_per_detailer: 8
+  denoise: 0.35
+  steps: 20
+  cfg: 5.0
+  # --- file lifecycle ---
+  # Working candidates live ONLY in temp until the user decides:
+  #   Accept  → copy/move into detailed/ (library); then delete temp
+  #   Reject  → delete temp only (never touch source)
+  #   Re-run  → delete current temp for that item, run again into new temp
+  # Source is either rXX/jYY/*.webp (original) or detailed/*.webp (prior accept).
+  # Source files are NEVER deleted by reject/re-run.
+  temp_dirname: detailed_tmp          # under outputs/<run_id>/ or system temp
+  use_system_temp: false              # true = OS temp; false = under run folder
+  detailed_dirname: detailed          # accepted library only
+  replace_on_accept: true             # re-detail accept overwrites detailed/{pretty}.webp
+  output:
+    format: webp
+    webp:
+      lossless: true
+      quality: 100
+      method: 6
+
+# Gallery naming + selection actions
+gallery:
+  # {character}_{category}_{setting}.webp  — category is SFW or NSFW
+  naming:
+    pattern: "{character}_{category}_{setting}"
+    category_from: nsfw_level          # maps sfw→SFW, nsfw→NSFW
+    setting_from: mutable.setting
+    character_from: character_pack.display_name  # fallback: slug of character block
+    style: pascal                      # pascal | underscore
+    max_segment_len: 80
+  multi_select: true
+  actions:
+    - send_to_detailer                 # → Detail tab with selection
+    - delete                           # confirm; delete selected files only

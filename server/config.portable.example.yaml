@@ -1,0 +1,49 @@
+# Portable install template (build.bat generates config.yaml from this idea).
+# Single models root shared by ComfyUI + Prompt Factory.
+
+paths:
+  models_root: models
+  comfy_models: models
+  comfy_url: http://127.0.0.1:8188
+  model_roots:
+    - models
+  db: data/factory.db
+  tag_lists_dir: data/tag_lists
+  outputs: outputs
+  character_file: data/character.yaml
+  llm_dir: models/llm_gguf
+
+serve:
+  host: "127.0.0.1"
+  port: 7860
+
+output:
+  format: webp
+  webp:
+    lossless: true
+    quality: 100
+    method: 6
+
+batch:
+  jobs_per_round: 2
+  images_per_job: 1
+
+ai_limits:
+  max_loras: 2
+  max_embeddings: 1
+
+generation:
+  checkpoint: illustrious/illustrij_v21.safetensors
+  width: 832
+  height: 1216
+  steps: 28
+  cfg: 5.5
+  sampler_name: euler_ancestral
+  scheduler: normal
+
+nsfw_assist:
+  ffrince:
+    enabled: true
+    roots:
+      - models/embeddings/FFrince
+    max_embeddings: 1
