@@ -35,52 +35,71 @@ The two apps are remote controls for the server. You always need the server.
 ## Requirements
 
 - Windows 10/11 or Linux (64-bit).
-- Python 3.10 or newer (3.11 recommended).
-- A graphics card that ComfyUI supports (NVIDIA works best; AMD works through ROCm on Linux).
-- Disk space for models. The Forge ships **no** models: you download the ones you want
-  in The Vault, with your own CivitAI / Hugging Face keys. Each model has its own license.
-- Optional: [git](https://git-scm.com/) (for easy updates), a local LLM server
-  ([llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` or [Ollama](https://ollama.com/))
-  for the prompt-writing features.
+- A graphics card: NVIDIA (8 GB VRAM or more is a good start) or a recent AMD card.
+  It also runs on the CPU, but very slowly.
+- About 20 GB of free disk space for the programs and one picture model.
+- That is all. The installer gets Python, git, ComfyUI and a starter model by itself.
 
-## Install
+## Install: one command
 
-The installer finds a ComfyUI that you already have (or installs a fresh one), builds a
-Python environment, writes `config.yaml` and asks for your optional download keys.
-It never deletes anything.
-
-**Windows** – in PowerShell:
+**Windows** – open the Start menu, type `PowerShell`, open it, paste this line and press Enter:
 
 ```powershell
 irm https://raw.githubusercontent.com/bodrah/the-forge/main/install.ps1 | iex
 ```
 
-**Linux** – in a terminal:
+**Linux** – open a terminal, paste this line and press Enter:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 ```
 
-Prefer to read the script first? Download the repository, look at
-`install.ps1` / `install.sh`, then run it from the repository folder:
+It asks only two things: press Enter to start, and which kind of pictures you want
+(realistic or anime). Then it works alone for 30 minutes or more. It:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
+1. installs Python 3.12 and git if they are missing (Windows: with winget;
+   Linux: it asks for your password once, only if something is missing),
+2. finds your graphics card and its VRAM,
+3. installs ComfyUI with a template that fits the card (see below),
+4. downloads one free picture model: **Juggernaut XL** (realistic) or
+   **Illustrious XL** (anime) - both fit an 8 GB card and need no account,
+5. puts a **The Forge** icon on the desktop.
 
-```bash
-bash install.sh
-```
+When it is done: double-click **The Forge**. Your browser opens it. The first visit asks
+you to make your own login. To make a picture, open **Quick Conjure**, type what you want,
+and press **Conjure**.
 
-The installer puts The Forge in `%USERPROFILE%\TheForge` (Windows) or `~/the-forge`
-(Linux). Set `FORGE_DIR` first to use another folder.
+### ComfyUI templates
+
+The installer picks one by itself. With `FORGE_ADVANCED=1` you choose.
+
+| Template | For | What it installs |
+|----------|-----|------------------|
+| NVIDIA CUDA | NVIDIA cards | Official PyTorch for the card's age and driver. VRAM mode from the card: very low (`--novram`) under 6 GB, low (`--lowvram`) under 10 GB, normal, or high from 24 GB. |
+| AMD ROCm, frozen | Strix Halo, Strix Point, RX 9000 | A tested set, locked in time: ComfyUI 639c8fa, ROCm 7.10.0 and torch 2.9.1 from AMD's official repo.amd.com, every package version pinned. |
+| AMD ROCm, current | Most RX 6000 / 7000 / 9000 and Ryzen AI cards | AMD's newest official ROCm build. Newer, less tested. |
+| DirectML | Other AMD / Intel cards on Windows | Slow, but runs on most cards. |
+| CPU | No usable card | Very slow. |
+
+Already have ComfyUI? The installer finds it (running or on disk) and uses it instead.
+
+### More control
+
+Set these before the command (PowerShell: `$env:FORGE_ADVANCED = '1'`; Linux: `FORGE_ADVANCED=1 bash install.sh`):
+
+- `FORGE_ADVANCED=1` – every question: folders, template, VRAM mode, download keys.
+- `FORGE_DESKTOP=1` – also install the desktop app.
+- `FORGE_DIR` – another folder than `%USERPROFILE%\TheForge` / `~/the-forge`.
+
+Prefer to read the script first? Download the repository, look at `install.ps1` /
+`install.sh`, then run it from the repository folder (`powershell -ExecutionPolicy Bypass
+-File install.ps1` or `bash install.sh`).
 
 ## Start
 
-1. Start ComfyUI.
-2. Start the server: `server\start-forge.cmd` (Windows) or `server/start-forge.sh` (Linux),
-   or use the "The Forge (server)" menu entry.
-3. Open <http://127.0.0.1:7860>. The first visit asks you to make the owner login.
+Double-click **The Forge** (desktop or app menu). It starts ComfyUI, then the server,
+then opens <http://127.0.0.1:7860>. By hand: `server\scripts\Start-TheForge.ps1`
+(Windows) or `server/scripts/start-the-forge.sh` (Linux).
 
 The server listens on this PC only (`127.0.0.1`). To use it from a phone or another PC,
 put your machines on a private network or VPN (for example [Tailscale](https://tailscale.com/))
@@ -88,7 +107,7 @@ and set `serve.host` in `server/config.yaml`. Do not open it to the public inter
 
 ## Desktop app
 
-The installer offers it. It downloads `ForgeDesk-windows.exe` or `ForgeDesk-linux.x86_64`
+Set `FORGE_DESKTOP=1` before the install command to get it. It downloads `ForgeDesk-windows.exe` or `ForgeDesk-linux.x86_64`
 from the [latest release](https://github.com/bodrah/the-forge/releases/latest) and adds a
 menu entry. On first start, type your server address (for example `http://127.0.0.1:7860`).
 To build it yourself, see [desktop/README.md](desktop/README.md).
@@ -102,7 +121,7 @@ On first start, type your server address. To build it yourself, see
 
 ## Update
 
-Run the installer again. With git it pulls the new version; your `config.yaml`, data,
+Run the install command again. It pulls the new version; your `config.yaml`, data,
 outputs and models stay as they are.
 
 ## Folders

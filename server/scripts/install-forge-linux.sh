@@ -3,20 +3,24 @@
 # The Forge — Linux installer.
 #
 # Run it from inside the Forge folder:
-#     bash scripts/install-forge-linux.sh
+#     bash scripts/install-forge-linux.sh [--quick | --check]
 #
 # What it does, in order:
 #   1. Checks Python and the bits needed to build a virtual environment.
 #   2. Hunts for ComfyUI — first anything already running, then on disk.
-#   3. If it cannot find one, offers to install it or to be told where it is.
-#   4. Writes config.yaml with model folders taken from whichever ComfyUI won.
-#   5. Asks for the CivitAI and Hugging Face keys, with the links to get them.
+#   3. If there is none, installs one from a template that fits the graphics
+#      card (scripts/comfy_setup.py). The card and its VRAM are found first.
+#   4. Offers a free starter model, so pictures can be made at once.
+#   5. Writes config.yaml (model folders, ComfyUI address, VRAM size).
+#   6. Asks for the optional CivitAI and Hugging Face keys (not with --quick).
 #
-# Nothing is overwritten without asking. An existing config.yaml is backed up.
+# --quick asks only what cannot be guessed. An existing config.yaml is backed up.
 
 set -euo pipefail
 
 FORGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FORGE_ROOT="$(dirname "$FORGE_DIR")"
+QUICK="${FORGE_QUICK:-0}"
 VENV="$FORGE_DIR/.venv"
 CONFIG="$FORGE_DIR/config.yaml"
 
@@ -28,6 +32,12 @@ COMFY_DIR=""       # where ComfyUI lives on disk
 COMFY_URL=""       # where it answers, if it is running
 COMFY_MODELS=""    # its models folder
 EXTRA_ROOTS=()     # declared up front so `set -u` is happy when it stays empty
+COMFY_START=""     # start-comfyui.sh written by comfy_setup.py
+VRAM_GB=""         # graphics memory found on this PC
+GPU_TEXT=""
+STARTER_FILE=""; STARTER_STEPS=""; STARTER_CFG=""; STARTER_SAMPLER=""; STARTER_SCHED=""
+
+jget() { "$PYTHON" -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2], ""); print("" if v is None else v)' "$1" "$2"; }
 
 # ── looks ────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then
@@ -158,6 +168,7 @@ find_comfy_on_disk() {
     step "Looking for ComfyUI on disk"
 
     local candidates=(
+        "$FORGE_ROOT/ComfyUI"
         "$HOME/ComfyUI"
         "$HOME/comfyui"
         "$HOME/Downloads/ComfyUI"
@@ -171,6 +182,7 @@ find_comfy_on_disk() {
         if looks_like_comfy "$c"; then
             COMFY_DIR="$(readlink -f "$c")"
             ok "found $COMFY_DIR"
+            [ -x "$COMFY_DIR/start-comfyui.sh" ] && COMFY_START="$COMFY_DIR/start-comfyui.sh"
             return 0
         fi
     done
@@ -196,49 +208,24 @@ find_comfy_on_disk() {
     return 1
 }
 
-# ── 4. install ComfyUI ───────────────────────────────────────────────────
+# ── 4. install ComfyUI from a template ───────────────────────────────────
 install_comfy() {
     local target="$1"
-
-    step "Installing ComfyUI into $target"
-    command -v git >/dev/null 2>&1 || die "git is needed to install ComfyUI. Install git and run this again."
-
-    if [ -e "$target" ] && [ -n "$(ls -A "$target" 2>/dev/null)" ]; then
-        die "$target already exists and is not empty. Empty it, or pick another folder."
-    fi
-
-    git clone --depth 1 https://github.com/comfyanonymous/ComfyUI "$target"
-    ok "source downloaded"
-
-    say "  building its virtual environment (this takes a few minutes)…"
-    "$PYTHON" -m venv "$target/venv"
-    "$target/venv/bin/pip" install --quiet --upgrade pip
-
-    # PyTorch is the big one and the wheel depends on the graphics card. Ask
-    # rather than guess — the wrong build either fails or silently runs on CPU.
-    say ""
-    say "  Which graphics card will run this?"
-    say "    1) NVIDIA        (CUDA)"
-    say "    2) AMD           (ROCm)"
-    say "    3) None / CPU    (slow, but it works)"
-    local gpu
-    gpu="$(ask "Choose 1-3" "1")"
-    case "$gpu" in
-        2) "$target/venv/bin/pip" install torch torchvision \
-               --index-url https://download.pytorch.org/whl/rocm6.2 ;;
-        3) "$target/venv/bin/pip" install torch torchvision \
-               --index-url https://download.pytorch.org/whl/cpu ;;
-        *) "$target/venv/bin/pip" install torch torchvision \
-               --index-url https://download.pytorch.org/whl/cu124 ;;
-    esac
-    "$target/venv/bin/pip" install --quiet -r "$target/requirements.txt"
-
-    COMFY_DIR="$(readlink -f "$target")"
-    COMFY_URL="http://127.0.0.1:8188"
-    ok "ComfyUI installed"
-    say ""
-    say "  Start it later with:"
-    say "      ${DIM}cd $COMFY_DIR && ./venv/bin/python main.py${N}"
+    command -v git >/dev/null 2>&1 || die "git is needed to install ComfyUI. Install git (for example: sudo apt install git) and run this again."
+    local result
+    result="$(mktemp)"
+    local extra=()
+    [ "$QUICK" = "1" ] && extra=(--auto)
+    "$PYTHON" "$FORGE_DIR/scripts/comfy_setup.py" install --target "$target" --result "$result" \
+        ${extra[@]+"${extra[@]}"} </dev/tty || die "ComfyUI could not be installed (see the lines above)."
+    COMFY_DIR="$(jget "$result" comfy_dir)"
+    COMFY_URL="$(jget "$result" comfy_url)"
+    COMFY_START="$(jget "$result" start_script)"
+    VRAM_GB="$(jget "$result" vram_gb)"
+    GPU_TEXT="$(jget "$result" gpu)"
+    ok "ComfyUI installed: $(jget "$result" template), $(jget "$result" vram_mode) VRAM mode"
+    [ "$(jget "$result" gpu_ok)" = "True" ] || warn "PyTorch could not use the graphics card yet (see above)."
+    rm -f "$result"
 }
 
 # ── 5. decide what to do about ComfyUI ───────────────────────────────────
@@ -252,11 +239,17 @@ sort_out_comfy() {
         return 0
     fi
 
+    if [ "$QUICK" = "1" ]; then
+        step "Installing ComfyUI (it makes the pictures)"
+        install_comfy "$FORGE_ROOT/ComfyUI"
+        return 0
+    fi
+
     # Genuinely could not find one. The user decides.
     step "No ComfyUI found"
     say "  The Forge needs ComfyUI to make anything. Choose:"
     say ""
-    say "    1) Install it now, in its own folder"
+    say "    1) Install it now, with a template that fits this graphics card"
     say "    2) I already have it — let me type where"
     say "    3) Skip for now (the Forge installs, but cannot render yet)"
     say ""
@@ -266,7 +259,7 @@ sort_out_comfy() {
     case "$choice" in
         1)
             local target
-            target="$(ask "Install it where" "$HOME/ComfyUI")"
+            target="$(ask "Install it where" "$FORGE_ROOT/ComfyUI")"
             install_comfy "${target/#\~/$HOME}"
             ;;
         2)
@@ -326,6 +319,64 @@ resolve_model_paths() {
     fi
 }
 
+# ── 6b. graphics card (for the Forge's VRAM size) ────────────────────────
+gpu_info() {
+    [ -n "$VRAM_GB" ] && return 0
+    local tmp
+    tmp="$(mktemp)"
+    if "$PYTHON" "$FORGE_DIR/scripts/comfy_setup.py" detect --json > "$tmp" 2>/dev/null; then
+        VRAM_GB="$(jget "$tmp" vram_gb)"
+        GPU_TEXT="$(jget "$tmp" name) - $VRAM_GB GB VRAM"
+        step "Graphics card"
+        ok "$GPU_TEXT"
+    fi
+    rm -f "$tmp"
+}
+
+# ── 6c. a starter model ──────────────────────────────────────────────────
+# Free, on Hugging Face, no login, CreativeML OpenRAIL-M; both fit 8 GB.
+starter_model() {
+    local ckpt="$COMFY_MODELS/checkpoints"
+    mkdir -p "$ckpt"
+    if [ "$QUICK" != "1" ] && [ -n "$(find "$ckpt" -name '*.safetensors' -print -quit 2>/dev/null)" ]; then
+        step "Models"
+        ok "picture model(s) already there"
+        return 0
+    fi
+    step "A picture model (needed to make anything)"
+    say "  What do you want to make?"
+    say "    1) Realistic photos and general art   (Juggernaut XL, 6.6 GB)"
+    say "    2) Anime and illustration             (Illustrious XL, 6.5 GB)"
+    say "    3) Both                               (13 GB)"
+    say "    4) Nothing now - I will add models myself"
+    local pick picks=()
+    pick="$(ask "Choose 1-4" "1")"
+    case "$pick" in 2) picks=(2) ;; 3) picks=(1 2) ;; 4) picks=() ;; *) picks=(1) ;; esac
+    for k in ${picks[@]+"${picks[@]}"}; do
+        local file url gb
+        if [ "$k" = "1" ]; then
+            file="Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"; gb=7
+            url="https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/$file"
+            [ -z "$STARTER_FILE" ] && { STARTER_FILE="$file"; STARTER_STEPS=30; STARTER_CFG=4.5; STARTER_SAMPLER=dpmpp_2m; STARTER_SCHED=karras; }
+        else
+            file="Illustrious-XL-v2.0.safetensors"; gb=7
+            url="https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0/resolve/main/$file"
+            [ -z "$STARTER_FILE" ] && { STARTER_FILE="$file"; STARTER_STEPS=28; STARTER_CFG=5.5; STARTER_SAMPLER=euler_ancestral; STARTER_SCHED=normal; }
+        fi
+        if [ -f "$ckpt/$file" ]; then ok "$file is already there"; continue; fi
+        local free_gb
+        free_gb="$(df -Pk "$ckpt" | awk 'NR==2 {print int($4/1048576)}')"
+        if [ "${free_gb:-0}" -lt $((gb + 2)) ]; then warn "only ${free_gb} GB free - skipping $file"; continue; fi
+        say "  ${DIM}downloading $file. This can take a while.${N}"
+        if curl -fL --retry 5 --retry-delay 5 -C - -o "$ckpt/$file.part" "$url"; then
+            mv -f "$ckpt/$file.part" "$ckpt/$file"
+            ok "$file downloaded"
+        else
+            warn "the download stopped. Run the installer again to continue where it stopped."
+        fi
+    done
+}
+
 # ── 7. keys ──────────────────────────────────────────────────────────────
 collect_keys() {
     step "Download keys (both optional — press Enter to skip)"
@@ -379,6 +430,7 @@ write_config() {
 
     {
         echo "# Written by install-forge-linux.sh on $(date '+%Y-%m-%d %H:%M')"
+        [ -n "$GPU_TEXT" ] && echo "# Graphics card: $GPU_TEXT"
         echo ""
         echo "paths:"
         echo "  comfy_models: $COMFY_MODELS"
@@ -400,6 +452,25 @@ write_config() {
         echo "  host: \"127.0.0.1\""
         echo "  port: 7860"
         echo ""
+        if [ -n "$STARTER_FILE" ]; then
+            echo "generation:"
+            echo "  checkpoint: $STARTER_FILE"
+            echo "  width: 832"
+            echo "  height: 1216"
+            echo "  steps: $STARTER_STEPS"
+            echo "  cfg: $STARTER_CFG"
+            echo "  sampler_name: $STARTER_SAMPLER"
+            echo "  scheduler: $STARTER_SCHED"
+            echo "  seed_mode: fixed"
+            echo "  timeout: 900"
+            echo ""
+        fi
+        if [ -n "$VRAM_GB" ] && [ "${VRAM_GB%.*}" != "0" ]; then
+            echo "# Found by the installer. The video settings size themselves from it."
+            echo "ltx:"
+            echo "  vram_gb: $VRAM_GB"
+            echo ""
+        fi
         echo "output:"
         echo "  format: webp"
         echo "  webp:"
@@ -451,6 +522,10 @@ exec .venv/bin/python -m prompt_factory serve "\$@"
 EOF
     chmod +x "$launcher"
     ok "start-forge.sh created"
+
+    # What scripts/start-the-forge.sh (the one-click start) needs to know.
+    "$PYTHON" -c 'import json,sys; json.dump({"comfy_url": sys.argv[1], "comfy_start": sys.argv[2], "forge_url": "http://127.0.0.1:7860"}, open(sys.argv[3], "w"), indent=1)' \
+        "$COMFY_URL" "$COMFY_START" "$FORGE_DIR/data/launch.json"
 }
 
 # ── main ─────────────────────────────────────────────────────────────────
@@ -462,7 +537,9 @@ check_only() {
     banner
     say "  ${B}Check only.${N} Nothing will be installed or changed."
     check_python
-    find_running_comfy || find_comfy_on_disk || warn "no ComfyUI found anywhere"
+    step "Graphics card"
+    "$PYTHON" "$FORGE_DIR/scripts/comfy_setup.py" detect || true
+    find_running_comfy || find_comfy_on_disk || warn "no ComfyUI found - the installer would install one"
     resolve_model_paths
 
     step "What the installer would use"
@@ -484,19 +561,25 @@ main() {
     if [ "${1:-}" = "--check" ] || [ "${1:-}" = "-n" ]; then
         check_only
     fi
+    [ "${1:-}" = "--quick" ] && QUICK=1
     banner
-    say "  This sets up The Forge in:"
-    say "      ${B}$FORGE_DIR${N}"
-    say ""
-    yesno "Carry on?" y || { say "  Nothing done."; exit 0; }
+    if [ "$QUICK" != "1" ]; then
+        say "  This sets up The Forge in:"
+        say "      ${B}$FORGE_DIR${N}"
+        say ""
+        yesno "Carry on?" y || { say "  Nothing done."; exit 0; }
+    fi
 
     check_python
     sort_out_comfy
+    gpu_info
     resolve_model_paths
-    collect_keys
+    starter_model
+    [ "$QUICK" = "1" ] || collect_keys
     install_forge
     write_config
     write_launcher
+    [ "$QUICK" = "1" ] && exit 0
 
     step "Done"
     say ""

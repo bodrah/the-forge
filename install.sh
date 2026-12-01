@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The Forge - Linux installer.
+# The Forge - Linux installer. One command, for everyone.
 #
-# Run it (no root needed):
+# Run it (no root needed; it asks for your password only if system parts are missing):
 #
 #     curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 #
@@ -10,22 +10,25 @@
 #     bash install.sh
 #
 # What it does, in order:
-#   1. Gets The Forge (git clone, or the tarball when git is not installed).
-#   2. Runs server/scripts/install-forge-linux.sh: Python environment, ComfyUI
-#      (finds yours or installs it), config.yaml and download keys.
-#   3. Offers the desktop app, from the latest GitHub release.
-#   4. Adds menu entries.
+#   1. Checks git, Python 3.10+ (with venv) and curl; offers to install missing ones.
+#   2. Gets The Forge into ~/the-forge.
+#   3. Finds the graphics card and its VRAM, then installs ComfyUI with a
+#      template that fits it (NVIDIA CUDA with low-VRAM settings, AMD ROCm, CPU).
+#      A ComfyUI you already have is used instead.
+#   4. Downloads a free starter picture model (you pick realistic or anime).
+#   5. Adds a "The Forge" menu entry: it starts everything and opens the browser.
 #
 # Settings (optional environment variables):
-#   FORGE_DIR      where to put The Forge     (default: ~/the-forge)
-#   FORGE_REPO     GitHub owner/name          (default: bodrah/the-forge)
-#   FORGE_BRANCH   branch to install          (default: main)
-#
-# Nothing is deleted. An existing config.yaml is backed up before it changes.
+#   FORGE_DIR        where to put The Forge     (default: ~/the-forge)
+#   FORGE_ADVANCED   set to 1 for every question (keys, folders, templates)
+#   FORGE_DESKTOP    set to 1 to also install the desktop app
+#   FORGE_REPO       GitHub owner/name          (default: bodrah/the-forge)
+#   FORGE_BRANCH     branch to install          (default: main)
 set -euo pipefail
 
 REPO="${FORGE_REPO:-bodrah/the-forge}"
 BRANCH="${FORGE_BRANCH:-main}"
+ADVANCED="${FORGE_ADVANCED:-0}"
 
 if [ -t 1 ]; then
     P=$'\e[35m'; G=$'\e[32m'; Y=$'\e[33m'; D=$'\e[2m'; B=$'\e[1m'; N=$'\e[0m'
@@ -53,22 +56,56 @@ fetch() {   # fetch URL FILE
     else die "curl or wget is needed."; fi
 }
 
-# ── 1. get the code ──────────────────────────────────────────────────────
+# ── 1. system parts ──────────────────────────────────────────────────────
+check_system() {
+    local need=() py_ok=0
+    command -v git >/dev/null 2>&1 || need+=(git)
+    command -v curl >/dev/null 2>&1 || need+=(curl)
+    for c in python3.12 python3.11 python3.10 python3; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys, venv, ensurepip; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+            py_ok=1; break
+        fi
+    done
+    [ "$py_ok" = "1" ] || need+=(python)
+    [ ${#need[@]} -eq 0 ] && return 0
+
+    local cmd=""
+    if command -v apt-get >/dev/null 2>&1; then
+        cmd="sudo apt-get install -y git curl python3 python3-venv python3-pip"
+    elif command -v dnf >/dev/null 2>&1; then
+        cmd="sudo dnf install -y git curl python3 python3-pip"
+    elif command -v pacman >/dev/null 2>&1; then
+        cmd="sudo pacman -S --needed --noconfirm git curl python python-pip"
+    elif command -v zypper >/dev/null 2>&1; then
+        cmd="sudo zypper install -y git curl python3 python3-pip"
+    fi
+    step "Some system parts are missing: ${need[*]}"
+    if [ -n "$cmd" ]; then
+        info "$cmd"
+        if ask_yes_no "Install them now? (asks for your password)" y; then
+            $cmd </dev/tty || die "Installing them failed. Run the line above yourself, then this installer again."
+            return 0
+        fi
+        die "Run the line above, then this installer again."
+    fi
+    die "Install git, curl and Python 3.10+ (with venv), then run this installer again."
+}
+
+# ── 2. get the code ──────────────────────────────────────────────────────
 get_code() {
     local here=""
     if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
         here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     fi
     if [ -n "$here" ] && [ -f "$here/server/requirements.txt" ]; then
-        ok "using this copy: $here" >&2
+        ok "using this copy: $here"
         ROOT="$here"
         return
     fi
-
     ROOT="${FORGE_DIR:-$HOME/the-forge}"
     step "Getting The Forge into $ROOT"
     if [ -f "$ROOT/server/requirements.txt" ]; then
-        if [ -d "$ROOT/.git" ] && command -v git >/dev/null 2>&1; then
+        if [ -d "$ROOT/.git" ]; then
             git -C "$ROOT" pull --ff-only
             ok "updated the copy that was already there"
         else
@@ -79,86 +116,78 @@ get_code() {
     if [ -d "$ROOT" ] && [ -n "$(ls -A "$ROOT" 2>/dev/null)" ]; then
         die "$ROOT exists and is not empty. Set FORGE_DIR to another folder, or empty it."
     fi
-    if command -v git >/dev/null 2>&1; then
-        git clone --depth 1 --branch "$BRANCH" "https://github.com/$REPO.git" "$ROOT"
-        ok "downloaded with git"
-    else
-        info "git is not installed, so the tarball is used (updates will need a new download)"
-        local tmp; tmp="$(mktemp -d)"
-        fetch "https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz" "$tmp/forge.tar.gz"
-        mkdir -p "$ROOT"
-        tar -xzf "$tmp/forge.tar.gz" -C "$ROOT" --strip-components=1
-        rm -rf "$tmp"
-        ok "downloaded the tarball"
-    fi
+    git clone --depth 1 --branch "$BRANCH" "https://github.com/$REPO.git" "$ROOT"
+    ok "downloaded"
 }
 
-# ── 3. desktop app ───────────────────────────────────────────────────────
+# ── desktop app (optional) ───────────────────────────────────────────────
 install_desktop() {
     step "Desktop app (The Forge Desk)"
-    ask_yes_no "Install the desktop app too?" y || { info "skipped"; return; }
     local dir="$ROOT/desktop-app" bin
     bin="$dir/ForgeDesk.x86_64"
     mkdir -p "$dir"
     if fetch "https://github.com/$REPO/releases/latest/download/ForgeDesk-linux.x86_64" "$bin.part"; then
         mv -f "$bin.part" "$bin"
         chmod +x "$bin"
-        ok "downloaded to $bin"
-        local apps="$HOME/.local/share/applications"
-        mkdir -p "$apps"
-        cat > "$apps/the-forge-desk.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=The Forge Desk
-Comment=Desktop app for The Forge
-Exec="$bin"
-Icon=$ROOT/server/prompt_factory/web/static/img/pwa/icon-192.png
-Terminal=false
-Categories=Graphics;
-EOF
-        ok "menu entry added: The Forge Desk"
+        write_entry "the-forge-desk.desktop" "The Forge Desk" "Desktop app for The Forge" "\"$bin\"" false
+        ok "installed: menu > The Forge Desk"
     else
         rm -f "$bin.part"
-        warn "no desktop app in the latest release yet"
-        info "Build it yourself with Godot 4.4 or newer: see desktop/README.md"
+        warn "no desktop app in the latest release yet (desktop/README.md shows how to build it)"
     fi
 }
 
-add_server_menu() {
-    local start="$ROOT/server/start-forge.sh" apps="$HOME/.local/share/applications"
-    [ -x "$start" ] || return 0
+write_entry() {   # write_entry FILE NAME COMMENT EXEC TERMINAL
+    local apps="$HOME/.local/share/applications"
     mkdir -p "$apps"
-    cat > "$apps/the-forge-server.desktop" <<EOF
+    cat > "$apps/$1" <<EOF
 [Desktop Entry]
 Type=Application
-Name=The Forge (server)
-Comment=Start The Forge server, then open http://127.0.0.1:7860
-Exec="$start"
+Name=$2
+Comment=$3
+Exec=$4
 Icon=$ROOT/server/prompt_factory/web/static/img/pwa/icon-192.png
-Terminal=true
+Terminal=$5
 Categories=Graphics;
 EOF
-    ok "menu entry added: The Forge (server)"
 }
 
 # ── main ─────────────────────────────────────────────────────────────────
 printf '\n  %sThe Forge installer%s\n' "$P" "$N"
-printf '  %sImage and video making on your own PC, driven by ComfyUI.%s\n' "$D" "$N"
+printf '  %sMake pictures on your own PC. Everything stays on this computer.%s\n\n' "$D" "$N"
+printf '  This downloads about 10-20 GB (programs + one picture model)\n'
+printf '  and can take 30 minutes or more.\n\n'
+read -r -p "  Press Enter to start (or Ctrl+C to stop) " _ </dev/tty || true
 
+check_system
 ROOT=""
 get_code
 
-step "Setting up the server"
-bash "$ROOT/server/scripts/install-forge-linux.sh"
-add_server_menu
+step "Setting up"
+if [ "$ADVANCED" = "1" ]; then
+    bash "$ROOT/server/scripts/install-forge-linux.sh" </dev/tty
+else
+    bash "$ROOT/server/scripts/install-forge-linux.sh" --quick </dev/tty
+fi
 
-[ -n "${FORGE_NO_DESKTOP:-}" ] || install_desktop
+chmod +x "$ROOT/server/scripts/start-the-forge.sh"
+write_entry "the-forge.desktop" "The Forge" "Start The Forge and open it in the browser" "\"$ROOT/server/scripts/start-the-forge.sh\"" false
+if [ -d "$HOME/Desktop" ]; then
+    cp "$HOME/.local/share/applications/the-forge.desktop" "$HOME/Desktop/the-forge.desktop"
+    chmod +x "$HOME/Desktop/the-forge.desktop"
+    command -v gio >/dev/null 2>&1 && gio set "$HOME/Desktop/the-forge.desktop" metadata::trusted true 2>/dev/null || true
+fi
+ok "a 'The Forge' entry is in the app menu (and on the desktop)"
 
-step "Done"
-printf '\n  1. Start the server:  %s%s%s\n' "$B" "$ROOT/server/start-forge.sh" "$N"
-printf '  2. Open:              %shttp://127.0.0.1:7860%s\n' "$B" "$N"
-printf '  3. The first visit asks you to make the owner login.\n\n'
-printf '  Android app: get TheForge-android.apk from\n'
-info "https://github.com/$REPO/releases/latest"
-info "(or build it yourself: android/README.md)"
+if [ "${FORGE_DESKTOP:-0}" = "1" ] || { [ "$ADVANCED" = "1" ] && ask_yes_no "Install the desktop app too?" n; }; then
+    install_desktop
+fi
+
+step "All done"
+printf '\n  Open %sThe Forge%s from the app menu (or the desktop).\n' "$B" "$N"
+printf '  The first start takes a minute. Your browser then opens The Forge.\n'
+printf '  The first visit asks you to make your own login (name + password).\n\n'
+printf '  To make a picture: open %sQuick Conjure%s, type what you want, press Conjure.\n\n' "$B" "$N"
+info "Or start it in a terminal: $ROOT/server/scripts/start-the-forge.sh"
+info "Android app: https://github.com/$REPO/releases/latest"
 printf '\n'

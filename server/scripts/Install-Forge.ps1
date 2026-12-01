@@ -1,51 +1,77 @@
 <#
 .SYNOPSIS
-    The Forge — Windows installer.
+    The Forge - Windows installer.
 
 .DESCRIPTION
     Run it from inside the Forge folder:
 
-        powershell -ExecutionPolicy Bypass -File scripts\Install-Forge.ps1
+        powershell -ExecutionPolicy Bypass -File scripts\Install-Forge.ps1 [-Quick]
 
     What it does, in order:
-      1. Checks Python.
-      2. Hunts for ComfyUI — first anything already running, then on disk.
-      3. If it cannot find one, offers to install it or to be told where it is.
-      4. Writes config.yaml with model folders taken from whichever ComfyUI won.
-      5. Asks for the CivitAI and Hugging Face keys, with the links to get them.
+      1. Checks Python (with -Quick: installs Python 3.12 and git when missing).
+      2. Hunts for ComfyUI - first anything already running, then on disk.
+      3. If there is none, installs one from a template that fits the graphics
+         card (scripts\comfy_setup.py: NVIDIA CUDA, AMD ROCm frozen, AMD ROCm
+         current, DirectML, CPU). The card and its VRAM are found first.
+      4. Offers a free starter model, so pictures can be made at once.
+      5. Writes config.yaml (model folders, ComfyUI address, VRAM size).
+      6. Asks for the optional CivitAI and Hugging Face keys (not with -Quick).
 
-    Nothing is overwritten without asking. An existing config.yaml is backed up.
+    -Quick asks only what cannot be guessed: it is for people who just want it
+    to work. Nothing is overwritten without a backup.
 
     This is a plain script on purpose. A packaged .exe would need a code-signing
-    certificate to avoid a SmartScreen warning, and even then the warning stays
-    until the certificate earns reputation. A script has no such problem, and
-    you can read every line of it before running it.
+    certificate to avoid a SmartScreen warning. You can read every line of it.
 
 .PARAMETER Check
     Look around and report what would be used, then stop. Writes nothing.
+
+.PARAMETER Quick
+    As few questions as possible; take what was found.
 #>
 [CmdletBinding()]
 param(
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Quick
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
-$ForgeDir = Split-Path -Parent $PSScriptRoot
-$Venv     = Join-Path $ForgeDir '.venv'
-$Config   = Join-Path $ForgeDir 'config.yaml'
+$ForgeDir  = Split-Path -Parent $PSScriptRoot          # ...\server
+$ForgeRoot = Split-Path -Parent $ForgeDir              # ...\ (the repo folder)
+$Venv      = Join-Path $ForgeDir '.venv'
+$Config    = Join-Path $ForgeDir 'config.yaml'
+$Quick     = [bool]$Quick -or ($env:FORGE_QUICK -eq '1')
 
 # Ports a ComfyUI is commonly found on. 8188 is the stock one; the rest are
-# what SwarmUI hands its backends.
+# what SwarmUI and other launchers hand out.
 $ProbePorts = @(8188, 8189, 8190, 7821, 7822, 7823, 7824, 8288, 8888)
+
+# Free starter models: on Hugging Face, no login, CreativeML OpenRAIL-M,
+# both fit an 8 GB card.
+$StarterModels = [ordered]@{
+    '1' = @{ Name = 'Juggernaut XL v9 - realistic photos and general art'; GB = 6.6
+             File = 'Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors'
+             Url  = 'https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors'
+             Steps = 30; Cfg = 4.5; Sampler = 'dpmpp_2m'; Scheduler = 'karras' }
+    '2' = @{ Name = 'Illustrious XL v2.0 - anime and illustration'; GB = 6.5
+             File = 'Illustrious-XL-v2.0.safetensors'
+             Url  = 'https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0/resolve/main/Illustrious-XL-v2.0.safetensors'
+             Steps = 28; Cfg = 5.5; Sampler = 'euler_ancestral'; Scheduler = 'normal' }
+}
 
 $script:ComfyDir    = ''
 $script:ComfyUrl    = ''
+$script:ComfyStart  = ''
 $script:ComfyModels = ''
 $script:ExtraRoots  = @()
 $script:Python      = ''
 $script:CivitaiKey  = ''
 $script:HfToken     = ''
+$script:VramGb      = 0
+$script:GpuText     = ''
+$script:Starter     = @()
 
 # ── looks ────────────────────────────────────────────────────────────────
 function Write-Step { param($m) Write-Host ""; Write-Host "==> " -ForegroundColor Magenta -NoNewline; Write-Host $m -ForegroundColor White }
@@ -84,32 +110,75 @@ function Show-Banner {
     Write-Host ""
 }
 
-# ── 1. python ────────────────────────────────────────────────────────────
-function Test-Python {
-    Write-Step "Checking Python"
+function Update-PathFromRegistry {
+    $m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $env:Path = "$m;$u"
+}
 
-    $found = $null
-    foreach ($c in @('python', 'python3', 'py')) {
-        $cmd = Get-Command $c -ErrorAction SilentlyContinue
-        if (-not $cmd) { continue }
+function Install-WithWinget {
+    param([string]$Id, [string]$Label, [string[]]$Extra = @())
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Fail "$Label is missing, and this PC has no winget to install it. Install $Label by hand, then run this again."
+    }
+    Write-Info "installing $Label (a minute or two)..."
+    $wa = @('install', '-e', '--id', $Id, '--accept-package-agreements', '--accept-source-agreements', '--silent') + $Extra
+    & winget @wa | Out-Null
+    Update-PathFromRegistry
+}
+
+# ── 1. python and git ────────────────────────────────────────────────────
+function Get-PythonPath {
+    # Full path of a Python 3.10+ (3.12 first: the AMD and Windows builds need it).
+    $tries = @(@('py', '-3.12'), @('python3.12'), @('python'), @('python3'), @('py', '-3'))
+    $local = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+    if (Test-Path $local) { $tries = @(, @($local)) + $tries }
+    foreach ($t in $tries) {
+        $exe = $t[0]
+        if (-not (Test-Path $exe) -and -not (Get-Command $exe -ErrorAction SilentlyContinue)) { continue }
+        $rest = @($t | Select-Object -Skip 1)
         try {
-            $v = & $c -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+            $info = & $exe @rest -c "import sys; print('%d.%d|%s' % (sys.version_info[0], sys.version_info[1], sys.executable))" 2>$null
         } catch { continue }
-        if ($v -match '^(\d+)\.(\d+)$') {
-            $maj = [int]$Matches[1]; $min = [int]$Matches[2]
-            if ($maj -eq 3 -and $min -ge 10) { $found = $c; $ver = $v; break }
+        if ($info -match '^3\.(\d+)\|(.+)$' -and [int]$Matches[1] -ge 10) {
+            # The Windows Store stub "python" lives in WindowsApps and does nothing useful.
+            if ($Matches[2] -like '*\WindowsApps\*') { continue }
+            return @{ Path = $Matches[2].Trim(); Minor = [int]$Matches[1] }
         }
     }
+    return $null
+}
 
-    if (-not $found) {
-        Write-Warn "No suitable Python found (3.10 or newer is needed)."
-        Write-Info "Get it from https://www.python.org/downloads/"
+function Test-Python {
+    Write-Step "Checking Python"
+    $p = Get-PythonPath
+    if ($Quick -and (-not $p -or $p.Minor -ne 12)) {
+        if (-not $p) { Write-Warn "no Python found" } else { Write-Info "Python 3.$($p.Minor) found; 3.12 works best" }
+        Install-WithWinget 'Python.Python.3.12' 'Python 3.12' @('--scope', 'user')
+        $p = Get-PythonPath
+    }
+    if (-not $p) {
+        Write-Info "Get it from https://www.python.org/downloads/ (3.12 recommended)."
         Write-Info "Tick 'Add python.exe to PATH' during setup, then run this again."
         Fail "Python is missing."
     }
+    Write-Ok "Python 3.$($p.Minor): $($p.Path)"
+    $script:Python = $p.Path
+}
 
-    Write-Ok "$found is Python $ver"
-    $script:Python = $found
+function Test-Git {
+    if (Get-Command git -ErrorAction SilentlyContinue) { return }
+    if ($Quick) {
+        Install-WithWinget 'Git.Git' 'git'
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            $g = 'C:\Program Files\Git\cmd'
+            if (Test-Path $g) { $env:Path = "$env:Path;$g" }
+        }
+    }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Fail "git is needed to install ComfyUI. Get it from https://git-scm.com/download/win and run this again."
+    }
+    Write-Ok "git is installed"
 }
 
 # ── 2. find a running ComfyUI ────────────────────────────────────────────
@@ -123,39 +192,28 @@ function Test-ComfyUrl {
 
 function Find-RunningComfy {
     Write-Step "Looking for a ComfyUI that is already running"
-
     foreach ($port in $ProbePorts) {
         $url = "http://127.0.0.1:$port"
         if (-not (Test-ComfyUrl $url)) { continue }
-
         $script:ComfyUrl = $url
         Write-Ok "found one answering on port $port"
-
-        # Ask Windows which process owns the port, then read its command line —
-        # that gives the real folder instead of guessing at paths.
+        # Ask Windows which process owns the port, then read its command line.
         try {
             $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop | Select-Object -First 1
             $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($conn.OwningProcess)" -ErrorAction Stop
             if ($proc.CommandLine -match '(?i)"?([A-Z]:\\[^"]*?)\\main\.py') {
                 $dir = $Matches[1]
-                if (Test-Path (Join-Path $dir 'comfy')) {
-                    $script:ComfyDir = (Resolve-Path $dir).Path
-                    Write-Ok "it lives in $($script:ComfyDir)"
-                }
+                if (Test-Path (Join-Path $dir 'comfy')) { $script:ComfyDir = (Resolve-Path $dir).Path }
             }
             if (-not $script:ComfyDir -and $proc.ExecutablePath) {
-                # A venv python sits in <install>\venv\Scripts\python.exe
                 $guess = Split-Path (Split-Path (Split-Path $proc.ExecutablePath -Parent) -Parent) -Parent
-                if ($guess -and (Test-Path (Join-Path $guess 'comfy'))) {
-                    $script:ComfyDir = (Resolve-Path $guess).Path
-                    Write-Ok "it lives in $($script:ComfyDir)"
-                }
+                if ($guess -and (Test-Path (Join-Path $guess 'comfy'))) { $script:ComfyDir = (Resolve-Path $guess).Path }
             }
+            if ($script:ComfyDir) { Write-Ok "it lives in $($script:ComfyDir)" }
         } catch { }
         return $true
     }
-
-    Write-Warn "nothing answered on any of the usual ports"
+    Write-Info "nothing answered on the usual ports"
     return $false
 }
 
@@ -168,10 +226,9 @@ function Test-LooksLikeComfy {
 
 function Find-ComfyOnDisk {
     Write-Step "Looking for ComfyUI on disk"
-
     $candidates = @(
+        (Join-Path $ForgeRoot 'ComfyUI'),
         (Join-Path $env:USERPROFILE 'ComfyUI'),
-        (Join-Path $env:USERPROFILE 'comfyui'),
         (Join-Path $env:USERPROFILE 'Documents\ComfyUI'),
         (Join-Path $env:USERPROFILE 'SwarmUI\dlbackend\ComfyUI'),
         (Join-Path $env:USERPROFILE 'StabilityMatrix\Packages\ComfyUI'),
@@ -183,12 +240,11 @@ function Find-ComfyOnDisk {
         if (Test-LooksLikeComfy $c) {
             $script:ComfyDir = (Resolve-Path $c).Path
             Write-Ok "found $($script:ComfyDir)"
+            $start = Join-Path $script:ComfyDir 'start-comfyui.cmd'
+            if (Test-Path $start) { $script:ComfyStart = $start }
             return $true
         }
     }
-
-    # Nothing obvious — sweep the profile folder, kept shallow so this does not
-    # turn into a minutes-long crawl of every drive.
     Write-Info "checking a little wider..."
     try {
         $hit = Get-ChildItem -Path $env:USERPROFILE -Directory -Filter 'comfy' -Recurse -Depth 4 `
@@ -201,67 +257,30 @@ function Find-ComfyOnDisk {
             }
         }
     } catch { }
-
-    Write-Warn "no ComfyUI on disk either"
+    Write-Info "no ComfyUI on disk either"
     return $false
 }
 
-# ── 4. install ComfyUI ───────────────────────────────────────────────────
+# ── 4. install ComfyUI from a template ───────────────────────────────────
 function Install-Comfy {
     param([string]$Target)
-
-    Write-Step "Installing ComfyUI into $Target"
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Fail "git is needed to install ComfyUI. Get it from https://git-scm.com/download/win and run this again."
-    }
-    if ((Test-Path $Target) -and (Get-ChildItem $Target -Force -ErrorAction SilentlyContinue)) {
-        Fail "$Target already exists and is not empty. Empty it, or pick another folder."
-    }
-
-    git clone --depth 1 https://github.com/comfyanonymous/ComfyUI $Target
-    if ($LASTEXITCODE -ne 0) { Fail "Download failed." }
-    Write-Ok "source downloaded"
-
-    Write-Info "building its virtual environment (this takes a few minutes)..."
-    & $script:Python -m venv (Join-Path $Target 'venv')
-    $pip = Join-Path $Target 'venv\Scripts\pip.exe'
-    & $pip install --quiet --upgrade pip
-
-    # PyTorch is the big one and the wheel depends on the graphics card. Ask
-    # rather than guess — the wrong build either fails or silently runs on CPU.
-    Write-Host ""
-    Write-Host "  Which graphics card will run this?"
-    Write-Host "    1) NVIDIA        (CUDA)"
-    Write-Host "    2) AMD           (DirectML)"
-    Write-Host "    3) None / CPU    (slow, but it works)"
-    switch (Ask "Choose 1-3" "1") {
-        '2' { & $pip install torch-directml; & $pip install torch torchvision }
-        '3' { & $pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu }
-        default { & $pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124 }
-    }
-    & $pip install --quiet -r (Join-Path $Target 'requirements.txt')
-
-    # DISTRIBUTION SAFETY POLICY (2026-08-19): everything this installer puts
-    # on someone's PC must be official/mainstream — official ComfyUI repo,
-    # official PyTorch wheels, mainstream deps only. Niche compiled wheels
-    # (mypyc builds, private GPU wheels) get blocked by Windows Smart App
-    # Control on end-user machines, which kills the app with no explanation.
-    # This installer therefore NEVER installs custom nodes, ComfyUI-Manager,
-    # or third-party wheels. Builders verify a venv with:
-    #     python scripts\audit_native_deps.py <venv>
-    if ($env:PF_BUILD_AUDIT -eq '1') {
-        Write-Step "Builder audit: native binaries in the new venv"
-        & $script:Python (Join-Path $PSScriptRoot 'audit_native_deps.py') (Join-Path $Target 'venv')
-    }
-
-    $script:ComfyDir = (Resolve-Path $Target).Path
-    $script:ComfyUrl = 'http://127.0.0.1:8188'
-    Write-Ok "ComfyUI installed"
-    Write-Info "Start it later with:"
-    Write-Info "    cd `"$($script:ComfyDir)`" ; .\venv\Scripts\python.exe main.py"
+    Test-Git
+    $result = Join-Path $env:TEMP "forge-comfy-$(Get-Random).json"
+    $a = @((Join-Path $PSScriptRoot 'comfy_setup.py'), 'install', '--target', $Target, '--result', $result)
+    if ($Quick) { $a += '--auto' }
+    & $script:Python @a
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $result)) { Fail "ComfyUI could not be installed (see the lines above)." }
+    $r = Get-Content $result -Raw | ConvertFrom-Json
+    Remove-Item $result -Force -ErrorAction SilentlyContinue
+    $script:ComfyDir   = $r.comfy_dir
+    $script:ComfyUrl   = $r.comfy_url
+    $script:ComfyStart = $r.start_script
+    if ($r.vram_gb) { $script:VramGb = [double]$r.vram_gb }
+    $script:GpuText = $r.gpu
+    Write-Ok "ComfyUI installed: $($r.template), $($r.vram_mode) VRAM mode"
+    if (-not $r.gpu_ok) { Write-Warn "PyTorch could not use the graphics card yet (see above)." }
 }
 
-# ── 5. decide what to do about ComfyUI ───────────────────────────────────
 function Resolve-Comfy {
     if (Find-RunningComfy) {
         if ($script:ComfyDir) { return }
@@ -272,44 +291,52 @@ function Resolve-Comfy {
     }
     if ($Check) { return }
 
+    $default = Join-Path $ForgeRoot 'ComfyUI'
+    if ($Quick) {
+        Write-Step "Installing ComfyUI (it makes the pictures)"
+        Install-Comfy $default
+        return
+    }
     Write-Step "No ComfyUI found"
     Write-Host "  The Forge needs ComfyUI to make anything. Choose:"
     Write-Host ""
-    Write-Host "    1) Install it now, in its own folder"
+    Write-Host "    1) Install it now, with a template that fits this graphics card"
     Write-Host "    2) I already have it - let me type where"
     Write-Host "    3) Skip for now (the Forge installs, but cannot render yet)"
     Write-Host ""
-
     switch (Ask "Choose 1-3" "1") {
-        '1' {
-            $t = Ask "Install it where" (Join-Path $env:USERPROFILE 'ComfyUI')
-            Install-Comfy $t
-        }
+        '1' { Install-Comfy (Ask "Install it where" $default) }
         '2' {
             while ($true) {
                 $p = Ask "Full path to your ComfyUI folder" ''
-                if (-not $p) {
-                    Write-Warn "nothing typed"
-                } elseif (Test-LooksLikeComfy $p) {
+                if ($p -and (Test-LooksLikeComfy $p)) {
                     $script:ComfyDir = (Resolve-Path $p).Path
                     Write-Ok "using $($script:ComfyDir)"
                     break
-                } else {
-                    Write-Warn "$p does not look like ComfyUI (no main.py and comfy\ inside)"
                 }
+                Write-Warn "$p does not look like ComfyUI (no main.py and comfy\ inside)"
                 if (-not (AskYesNo "Try again?" 'y')) { break }
             }
         }
-        default {
-            Write-Warn "skipping ComfyUI - set paths.comfy_url in config.yaml later"
-        }
+        default { Write-Warn "skipping ComfyUI - set paths.comfy_url in config.yaml later" }
     }
 }
 
-# ── 6. work out the model folders ────────────────────────────────────────
+# ── 5. graphics card (for the Forge's VRAM size) ─────────────────────────
+function Get-GpuInfo {
+    if ($script:VramGb -gt 0) { return }
+    try {
+        $j = & $script:Python (Join-Path $PSScriptRoot 'comfy_setup.py') detect --json | Out-String | ConvertFrom-Json
+        $script:VramGb = [double]$j.vram_gb
+        $script:GpuText = "$($j.name) - $($j.vram_gb) GB VRAM"
+        Write-Step "Graphics card"
+        Write-Ok $script:GpuText
+    } catch { }
+}
+
+# ── 6. model folders ─────────────────────────────────────────────────────
 function Resolve-ModelPaths {
     Write-Step "Working out where the models live"
-
     $comfyModelDir = if ($script:ComfyDir) { Join-Path $script:ComfyDir 'models' } else { $null }
     if ($comfyModelDir -and (Test-Path $comfyModelDir)) {
         $script:ComfyModels = $comfyModelDir
@@ -317,7 +344,7 @@ function Resolve-ModelPaths {
     } else {
         $script:ComfyModels = Join-Path $ForgeDir 'models'
         if ($Check) {
-            Write-Warn "no ComfyUI models folder; the Forge would make its own at $($script:ComfyModels)"
+            Write-Info "no ComfyUI models folder; the Forge would make its own at $($script:ComfyModels)"
         } else {
             foreach ($sub in @('checkpoints','loras','vae','embeddings','upscale_models','llm_gguf')) {
                 New-Item -ItemType Directory -Force -Path (Join-Path $script:ComfyModels $sub) | Out-Null
@@ -325,11 +352,7 @@ function Resolve-ModelPaths {
             Write-Ok "no ComfyUI models folder, so the Forge made its own: $($script:ComfyModels)"
         }
     }
-
     if (-not $script:ComfyUrl) { $script:ComfyUrl = 'http://127.0.0.1:8188' }
-
-    # ComfyUI can be told about extra model folders in a side file. If one is
-    # there, those folders hold models too and the Forge should scan them.
     if ($script:ComfyDir) {
         $extra = Join-Path $script:ComfyDir 'extra_model_paths.yaml'
         if (Test-Path $extra) {
@@ -344,69 +367,93 @@ function Resolve-ModelPaths {
     }
 }
 
-# ── 7. keys ──────────────────────────────────────────────────────────────
+# ── 7. a starter model ───────────────────────────────────────────────────
+function Get-StarterModel {
+    $ckpt = Join-Path $script:ComfyModels 'checkpoints'
+    New-Item -ItemType Directory -Force -Path $ckpt | Out-Null
+    $have = @(Get-ChildItem $ckpt -File -Include *.safetensors, *.ckpt -Recurse -ErrorAction SilentlyContinue)
+    if ($have.Count -gt 0 -and -not $Quick) {
+        Write-Step "Models"
+        Write-Ok "$($have.Count) picture model(s) already there"
+        return
+    }
+    Write-Step "A picture model (needed to make anything)"
+    Write-Host "  What do you want to make?"
+    Write-Host "    1) Realistic photos and general art   (Juggernaut XL, 6.6 GB)"
+    Write-Host "    2) Anime and illustration             (Illustrious XL, 6.5 GB)"
+    Write-Host "    3) Both                               (13 GB)"
+    Write-Host "    4) Nothing now - I will add models myself"
+    $pick = Ask "Choose 1-4" "1"
+    $keys = switch ($pick) { '2' { @('2') } '3' { @('1', '2') } '4' { @() } default { @('1') } }
+    foreach ($k in $keys) {
+        $m = $StarterModels[$k]
+        $dest = Join-Path $ckpt $m.File
+        $script:Starter += $m
+        if (Test-Path $dest) { Write-Ok "$($m.File) is already there"; continue }
+        $drive = (Split-Path -Qualifier $ckpt).TrimEnd(':')
+        $free = [math]::Round((Get-PSDrive $drive).Free / 1GB, 1)
+        if ($free -lt ($m.GB + 2)) { Write-Warn "only $free GB free on ${drive}: - skipping $($m.Name)"; continue }
+        Write-Info "downloading $($m.Name) ($($m.GB) GB). This can take a while."
+        & curl.exe -L --fail --retry 5 --retry-delay 5 -C - -o "$dest.part" $m.Url
+        if ($LASTEXITCODE -eq 0) {
+            Move-Item "$dest.part" $dest -Force
+            Write-Ok "$($m.File) downloaded"
+        } else {
+            Write-Warn "the download stopped. Run the installer again to continue where it stopped."
+        }
+    }
+}
+
+# ── 8. keys ──────────────────────────────────────────────────────────────
 function Get-Keys {
     Write-Step "Download keys (both optional - press Enter to skip)"
-
     Write-Host ""
     Write-Host "  CivitAI" -ForegroundColor White -NoNewline
     Write-Host " - for downloading checkpoints and LoRAs."
-    Write-Host "  Get a key here (sign in, then Add API key):"
     Write-Info "https://civitai.com/user/account"
     $script:CivitaiKey = Ask "CivitAI API key" ''
-    if ($script:CivitaiKey) { Write-Ok "CivitAI key saved" } else { Write-Warn "no CivitAI key - add it later in The Vault" }
-
+    if ($script:CivitaiKey) { Write-Ok "CivitAI key saved" } else { Write-Info "no CivitAI key - add it later in The Vault" }
     Write-Host ""
     Write-Host "  Hugging Face" -ForegroundColor White -NoNewline
     Write-Host " - for gated models such as LTX video."
-    Write-Host "  Make a token here (type: Read):"
     Write-Info "https://huggingface.co/settings/tokens"
     $script:HfToken = Ask "Hugging Face token" ''
-    if ($script:HfToken) { Write-Ok "Hugging Face token saved" } else { Write-Warn "no Hugging Face token - add it later in The Vault" }
+    if ($script:HfToken) { Write-Ok "Hugging Face token saved" } else { Write-Info "no Hugging Face token - add it later in The Vault" }
 }
 
-# ── 8. install the Forge ─────────────────────────────────────────────────
+# ── 9. install the Forge ─────────────────────────────────────────────────
 function Install-Forge {
     Write-Step "Installing The Forge"
-
     $req = Join-Path $ForgeDir 'requirements.txt'
-    if (-not (Test-Path $req)) {
-        Fail "requirements.txt is missing. Run this script from inside the Forge folder."
-    }
-
+    if (-not (Test-Path $req)) { Fail "requirements.txt is missing. Run this script from inside the Forge folder." }
     if (Test-Path $Venv) {
         Write-Ok "virtual environment already there"
     } else {
         & $script:Python -m venv $Venv
         Write-Ok "virtual environment built"
     }
-
-    $pip = Join-Path $Venv 'Scripts\pip.exe'
-    & $pip install --quiet --upgrade pip
-    Write-Info "installing dependencies (a few minutes)..."
-    & $pip install --quiet -r $req
+    $py = Join-Path $Venv 'Scripts\python.exe'
+    & $py -m pip install --quiet --upgrade pip
+    Write-Info "installing the Forge's packages (a few minutes)..."
+    & $py -m pip install --quiet -r $req
     if ($LASTEXITCODE -ne 0) { Fail "Dependency install failed." }
-    Write-Ok "dependencies installed"
-
+    Write-Ok "packages installed"
     New-Item -ItemType Directory -Force -Path (Join-Path $ForgeDir 'data')    | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $ForgeDir 'outputs') | Out-Null
 }
 
-# ── 9. write the config ──────────────────────────────────────────────────
+# ── 10. config ───────────────────────────────────────────────────────────
 function Write-ForgeConfig {
     Write-Step "Writing config.yaml"
-
     if (Test-Path $Config) {
         $backup = "$Config.bak-$(Get-Date -Format 'yyyyMMdd_HHmmss')"
         Copy-Item $Config $backup -Force
         Write-Ok "existing config backed up to $(Split-Path $backup -Leaf)"
     }
-
-    # YAML wants forward slashes; Windows backslashes would need escaping.
     $models = $script:ComfyModels -replace '\\', '/'
-
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("# Written by Install-Forge.ps1 on $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+    if ($script:GpuText) { $lines.Add("# Graphics card: $($script:GpuText)") }
     $lines.Add("")
     $lines.Add("paths:")
     $lines.Add("  comfy_models: $models")
@@ -426,6 +473,26 @@ function Write-ForgeConfig {
     $lines.Add('  host: "127.0.0.1"')
     $lines.Add("  port: 7860")
     $lines.Add("")
+    if ($script:Starter.Count -gt 0) {
+        $m = $script:Starter[0]
+        $lines.Add("generation:")
+        $lines.Add("  checkpoint: $($m.File)")
+        $lines.Add("  width: 832")
+        $lines.Add("  height: 1216")
+        $lines.Add("  steps: $($m.Steps)")
+        $lines.Add("  cfg: $($m.Cfg)")
+        $lines.Add("  sampler_name: $($m.Sampler)")
+        $lines.Add("  scheduler: $($m.Scheduler)")
+        $lines.Add("  seed_mode: fixed")
+        $lines.Add("  timeout: 900")
+        $lines.Add("")
+    }
+    if ($script:VramGb -gt 0) {
+        $lines.Add("# Found by the installer. The video settings size themselves from it.")
+        $lines.Add("ltx:")
+        $lines.Add("  vram_gb: $($script:VramGb)")
+        $lines.Add("")
+    }
     $lines.Add("output:")
     $lines.Add("  format: webp")
     $lines.Add("  webp:")
@@ -448,13 +515,10 @@ function Write-ForgeConfig {
     $lines.Add("downloads:")
     $lines.Add("  models_root: $models")
     $lines.Add("  max_concurrent: 2")
-
-    # No BOM: some YAML readers choke on it.
     [System.IO.File]::WriteAllLines($Config, $lines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Ok "config.yaml written"
 
-    # Keys go in their own file, never in config.yaml — that way the config can
-    # be shared or pasted into a bug report without leaking anything.
+    # Keys go in their own file, never in config.yaml.
     if ($script:CivitaiKey -or $script:HfToken) {
         $keyfile = Join-Path $ForgeDir 'data\download_keys.json'
         $json = @{ civitai_api_key = $script:CivitaiKey; hf_token = $script:HfToken } | ConvertTo-Json
@@ -463,18 +527,21 @@ function Write-ForgeConfig {
     }
 }
 
-# ── 10. a way to start it ────────────────────────────────────────────────
+# ── 11. ways to start it ─────────────────────────────────────────────────
 function Write-Launcher {
     $launcher = Join-Path $ForgeDir 'start-forge.cmd'
     $body = @(
         '@echo off',
-        'REM Start The Forge. Written by the installer.',
+        'REM Start The Forge server. Written by the installer.',
         'cd /d "%~dp0"',
         '.venv\Scripts\python.exe -m prompt_factory serve %*'
     )
-    # .cmd files need CRLF or cmd mis-parses them.
     [System.IO.File]::WriteAllText($launcher, ($body -join "`r`n") + "`r`n", (New-Object System.Text.ASCIIEncoding))
     Write-Ok "start-forge.cmd created"
+
+    # What scripts\Start-TheForge.ps1 (the one-click start) needs to know.
+    $launch = @{ comfy_url = $script:ComfyUrl; comfy_start = $script:ComfyStart; forge_url = 'http://127.0.0.1:7860' } | ConvertTo-Json
+    [System.IO.File]::WriteAllText((Join-Path $ForgeDir 'data\launch.json'), $launch, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # ── main ─────────────────────────────────────────────────────────────────
@@ -482,50 +549,42 @@ Show-Banner
 
 if ($Check) {
     Write-Host "  Check only. Nothing will be installed or changed." -ForegroundColor White
-    Test-Python
+    $p = Get-PythonPath
+    if ($p) { $script:Python = $p.Path; Write-Ok "Python 3.$($p.Minor)" } else { Write-Warn "no Python 3.10+ found" }
+    if ($script:Python) {
+        Write-Step "Graphics card"
+        & $script:Python (Join-Path $PSScriptRoot 'comfy_setup.py') detect
+    }
     Resolve-Comfy
     Resolve-ModelPaths
     Write-Step "What the installer would use"
-    Write-Host "  ComfyUI folder : $(if ($script:ComfyDir) { $script:ComfyDir } else { '<none>' })"
+    Write-Host "  ComfyUI folder : $(if ($script:ComfyDir) { $script:ComfyDir } else { '<none - would install one>' })"
     Write-Host "  ComfyUI URL    : $(if ($script:ComfyUrl) { $script:ComfyUrl } else { '<none>' })"
     Write-Host "  Models folder  : $(if ($script:ComfyModels) { $script:ComfyModels } else { '<none>' })"
     foreach ($r in $script:ExtraRoots) { Write-Host "  Extra root     : $r" }
-    if (Test-Path (Join-Path $ForgeDir 'requirements.txt')) {
-        Write-Host "  Config would go to: $Config"
-    } else {
-        Write-Warn "This script is not inside a Forge folder, so there is nothing to"
-        Write-Warn "install into. Copy it to the Forge folder and run it from there."
-    }
+    Write-Host "  Config would go to: $Config"
     Write-Host ""
     exit 0
 }
 
-Write-Host "  This sets up The Forge in:"
-Write-Host "      $ForgeDir" -ForegroundColor White
-Write-Host ""
-if (-not (AskYesNo "Carry on?" 'y')) { Write-Host "  Nothing done."; exit 0 }
+if (-not $Quick) {
+    Write-Host "  This sets up The Forge in:"
+    Write-Host "      $ForgeDir" -ForegroundColor White
+    Write-Host ""
+    if (-not (AskYesNo "Carry on?" 'y')) { Write-Host "  Nothing done."; exit 0 }
+}
 
 Test-Python
 Resolve-Comfy
+Get-GpuInfo
 Resolve-ModelPaths
-Get-Keys
+Get-StarterModel
+if (-not $Quick) { Get-Keys }
 Install-Forge
 Write-ForgeConfig
 Write-Launcher
 
 Write-Step "Done"
-Write-Host ""
-Write-Host "  Start the Forge:"
-Write-Host "      $ForgeDir\start-forge.cmd" -ForegroundColor White
-Write-Host ""
-Write-Host "  Then open:  http://127.0.0.1:7860" -ForegroundColor White
-if ($script:ComfyDir) {
-    Write-Host ""
-    Write-Host "  ComfyUI must be running too:"
-    Write-Info "cd `"$($script:ComfyDir)`" ; .\venv\Scripts\python.exe main.py"
-} else {
-    Write-Host ""
-    Write-Warn "No ComfyUI is set up. Nothing will render until you add one"
-    Write-Warn "in The Vault, or run this installer again."
-}
-Write-Host ""
+if ($script:ComfyStart) { Write-Info "ComfyUI starts with: $($script:ComfyStart)" }
+Write-Info "The Forge starts with: $ForgeDir\start-forge.cmd"
+exit 0

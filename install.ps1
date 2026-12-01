@@ -1,5 +1,5 @@
 <#
-    The Forge - Windows installer.
+    The Forge - Windows installer. One command, for everyone.
 
     Run this in PowerShell (no admin needed):
 
@@ -10,25 +10,31 @@
         powershell -ExecutionPolicy Bypass -File install.ps1
 
     What it does, in order:
-      1. Gets The Forge (git clone, or the ZIP when git is not installed).
-      2. Runs server\scripts\Install-Forge.ps1: Python environment, ComfyUI
-         (finds yours or installs it), config.yaml and download keys.
-      3. Offers the desktop app, from the latest GitHub release.
-      4. Adds Start menu shortcuts.
+      1. Installs git and Python 3.12 if they are missing (with winget).
+      2. Gets The Forge into %USERPROFILE%\TheForge.
+      3. Finds the graphics card and its VRAM, then installs ComfyUI with a
+         template that fits it (NVIDIA CUDA with low-VRAM settings, AMD ROCm,
+         DirectML or CPU). A ComfyUI you already have is used instead.
+      4. Downloads a free starter picture model (you pick realistic or anime).
+      5. Puts a "The Forge" icon on the desktop: it starts everything and
+         opens the browser.
+
+    It asks only two things: press Enter to start, and which kind of pictures.
 
     Settings (optional environment variables):
-      FORGE_DIR      where to put The Forge     (default: %USERPROFILE%\TheForge)
-      FORGE_REPO     GitHub owner/name          (default: bodrah/the-forge)
-      FORGE_BRANCH   branch to install          (default: main)
-
-    Nothing is deleted. An existing config.yaml is backed up before it changes.
+      FORGE_DIR        where to put The Forge     (default: %USERPROFILE%\TheForge)
+      FORGE_ADVANCED   set to 1 for every question (keys, folders, templates)
+      FORGE_DESKTOP    set to 1 to also install the desktop app
+      FORGE_REPO       GitHub owner/name          (default: bodrah/the-forge)
+      FORGE_BRANCH     branch to install          (default: main)
 #>
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is 10x faster without the bar
 
-$Repo   = if ($env:FORGE_REPO)   { $env:FORGE_REPO }   else { 'bodrah/the-forge' }
-$Branch = if ($env:FORGE_BRANCH) { $env:FORGE_BRANCH } else { 'main' }
+$Repo     = if ($env:FORGE_REPO)   { $env:FORGE_REPO }   else { 'bodrah/the-forge' }
+$Branch   = if ($env:FORGE_BRANCH) { $env:FORGE_BRANCH } else { 'main' }
+$Advanced = $env:FORGE_ADVANCED -eq '1'
 
 function Write-Step { param($m) Write-Host ""; Write-Host "==> " -ForegroundColor Magenta -NoNewline; Write-Host $m -ForegroundColor White }
 function Write-Ok   { param($m) Write-Host "  OK  " -ForegroundColor Green -NoNewline; Write-Host $m }
@@ -43,28 +49,40 @@ function Ask-YesNo {
     return ($r -match '^(y|yes)$')
 }
 
+function Update-PathFromRegistry {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
 function New-Shortcut {
-    param([string]$Name, [string]$Target, [string]$WorkDir, [string]$Icon = '')
-    $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge'
-    New-Item -ItemType Directory -Force -Path $menu | Out-Null
+    param([string]$Path, [string]$Target, [string]$Arguments, [string]$WorkDir, [string]$Icon = '')
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     $sh = New-Object -ComObject WScript.Shell
-    $lnk = $sh.CreateShortcut((Join-Path $menu "$Name.lnk"))
+    $lnk = $sh.CreateShortcut($Path)
     $lnk.TargetPath = $Target
+    if ($Arguments) { $lnk.Arguments = $Arguments }
     $lnk.WorkingDirectory = $WorkDir
-    if ($Icon) { $lnk.IconLocation = $Icon }
+    if ($Icon -and (Test-Path $Icon)) { $lnk.IconLocation = $Icon }
     $lnk.Save()
 }
 
 # ── 1. get the code ──────────────────────────────────────────────────────
 function Get-ForgeCode {
-    # Run from inside a copy of the repo? Then use that copy.
     if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'server\requirements.txt'))) {
         Write-Ok "using this copy: $PSScriptRoot"
         return $PSScriptRoot
     }
-
     $root = if ($env:FORGE_DIR) { $env:FORGE_DIR } else { Join-Path $env:USERPROFILE 'TheForge' }
     Write-Step "Getting The Forge into $root"
+
+    # git makes updates easy; install it when it is missing.
+    if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Info "installing git (a minute)..."
+        & winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent | Out-Null
+        Update-PathFromRegistry
+        if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path 'C:\Program Files\Git\cmd')) {
+            $env:Path = "$env:Path;C:\Program Files\Git\cmd"
+        }
+    }
 
     if (Test-Path (Join-Path $root 'server\requirements.txt')) {
         if ((Test-Path (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -78,7 +96,6 @@ function Get-ForgeCode {
     if ((Test-Path $root) -and (Get-ChildItem $root -Force -ErrorAction SilentlyContinue)) {
         throw "$root exists and is not empty. Set FORGE_DIR to another folder, or empty it."
     }
-
     if (Get-Command git -ErrorAction SilentlyContinue) {
         git clone --depth 1 --branch $Branch "https://github.com/$Repo.git" $root
         if ($LASTEXITCODE -ne 0) { throw "git clone failed." }
@@ -97,58 +114,61 @@ function Get-ForgeCode {
     return $root
 }
 
-# ── 3. desktop app ───────────────────────────────────────────────────────
+# ── desktop app (optional) ───────────────────────────────────────────────
 function Install-Desktop {
     param([string]$Root)
     Write-Step "Desktop app (The Forge Desk)"
-    if (-not (Ask-YesNo "Install the desktop app too?" 'y')) { Write-Info "skipped"; return }
-
     $dir = Join-Path $Root 'desktop-app'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'ForgeDesk.exe'
-    $url = "https://github.com/$Repo/releases/latest/download/ForgeDesk-windows.exe"
     try {
-        Invoke-WebRequest $url -OutFile "$exe.part"
+        Invoke-WebRequest "https://github.com/$Repo/releases/latest/download/ForgeDesk-windows.exe" -OutFile "$exe.part"
         Move-Item "$exe.part" $exe -Force
-        Write-Ok "downloaded to $exe"
-        New-Shortcut 'The Forge Desk' $exe $dir $exe
-        Write-Ok "Start menu: The Forge > The Forge Desk"
+        New-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge Desk.lnk') $exe '' $dir $exe
+        Write-Ok "installed: Start menu > The Forge > The Forge Desk"
     } catch {
         Remove-Item "$exe.part" -Force -ErrorAction SilentlyContinue
-        Write-Warn "no desktop app in the latest release yet"
-        Write-Info "Build it yourself with Godot 4.4 or newer: see desktop\README.md"
+        Write-Warn "no desktop app in the latest release yet (desktop\README.md shows how to build it)"
     }
 }
 
 # ── main ─────────────────────────────────────────────────────────────────
 Write-Host ""
 Write-Host "  The Forge installer" -ForegroundColor Magenta
-Write-Host "  Image and video making on your own PC, driven by ComfyUI." -ForegroundColor DarkGray
+Write-Host "  Make pictures on your own PC. Everything stays on this computer." -ForegroundColor DarkGray
+Write-Host ""
+Write-Host "  This downloads about 10-20 GB (programs + one picture model)"
+Write-Host "  and can take 30 minutes or more. You can use the PC meanwhile."
+Write-Host ""
+$null = Read-Host "  Press Enter to start (or close this window to stop)"
 
 $root = Get-ForgeCode
 $server = Join-Path $root 'server'
 
-Write-Step "Setting up the server"
-# A child PowerShell, so the policy that blocks scripts in this window does not
-# block the server installer.
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $server 'scripts\Install-Forge.ps1')
-if ($LASTEXITCODE -ne 0) { throw "The server setup stopped (exit code $LASTEXITCODE)." }
+Write-Step "Setting up"
+# A child PowerShell, so a policy that blocks scripts in this window does not block it.
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $server 'scripts\Install-Forge.ps1'))
+if (-not $Advanced) { $a += '-Quick' }
+& powershell.exe @a
+if ($LASTEXITCODE -ne 0) { throw "The setup stopped (exit code $LASTEXITCODE). Run the same command again to continue." }
 
-$start = Join-Path $server 'start-forge.cmd'
-if (Test-Path $start) {
-    New-Shortcut 'The Forge (server)' $start $server
-    Write-Ok "Start menu: The Forge > The Forge (server)"
-}
+# One icon that starts everything.
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$startArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $server 'scripts\Start-TheForge.ps1')`""
+$icon = Join-Path $root 'art\forge.ico'
+New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'The Forge.lnk') $ps $startArgs $server $icon
+New-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge.lnk') $ps $startArgs $server $icon
+Write-Ok "a 'The Forge' icon is on the desktop and in the Start menu"
 
-if (-not $env:FORGE_NO_DESKTOP) { Install-Desktop $root }
+if ($env:FORGE_DESKTOP -eq '1' -or ($Advanced -and (Ask-YesNo "Install the desktop app too?" 'n'))) { Install-Desktop $root }
 
-Write-Step "Done"
+Write-Step "All done"
 Write-Host ""
-Write-Host "  1. Start the server:  " -NoNewline; Write-Host "$start" -ForegroundColor White
-Write-Host "  2. Open:              " -NoNewline; Write-Host "http://127.0.0.1:7860" -ForegroundColor White
-Write-Host "  3. The first visit asks you to make the owner login."
+Write-Host "  Double-click " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " on your desktop."
+Write-Host "  The first start takes a minute. Your browser then opens The Forge."
+Write-Host "  The first visit asks you to make your own login (name + password)."
 Write-Host ""
-Write-Host "  Android app: get TheForge-android.apk from"
-Write-Info "https://github.com/$Repo/releases/latest"
-Write-Info "(or build it yourself: android\README.md)"
+Write-Host "  To make a picture: open " -NoNewline; Write-Host "Quick Conjure" -ForegroundColor White -NoNewline; Write-Host ", type what you want, press Conjure."
+Write-Host ""
+Write-Info "Android app: https://github.com/$Repo/releases/latest"
 Write-Host ""

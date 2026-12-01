@@ -25,3 +25,4 @@ commercial work, with no need to ask and no credit needed.
 | `vault_*.svg` | The Vault section pictures |
 | `tab_*.svg`, `ic_transmute.svg` | Android tab icons |
 | `monster_grow.svg` | Monster Lab banner |
+| `forge.ico` | Windows desktop icon (made from the logo) |
