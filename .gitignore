@@ -34,6 +34,7 @@ server/ComfyUI/
 server/ComfyUI_windows_portable/
 server/ComfyUI_linux/
 desktop-app/
+/ComfyUI/
 
 # ── Python ────────────────────────────────────────────────────────────────
 __pycache__/

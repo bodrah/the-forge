@@ -180,6 +180,12 @@ find_comfy_on_disk() {
     )
     for c in "${candidates[@]}"; do
         if looks_like_comfy "$c"; then
+            # Our own ComfyUI without its start script = an earlier run stopped
+            # half way. Leave it to install_comfy, which carries on from there.
+            if [ "$c" = "$FORGE_ROOT/ComfyUI" ] && [ ! -x "$c/start-comfyui.sh" ]; then
+                say "  ${DIM}found an unfinished ComfyUI from an earlier run - it will be finished${N}"
+                return 1
+            fi
             COMFY_DIR="$(readlink -f "$c")"
             ok "found $COMFY_DIR"
             [ -x "$COMFY_DIR/start-comfyui.sh" ] && COMFY_START="$COMFY_DIR/start-comfyui.sh"

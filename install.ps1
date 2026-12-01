@@ -79,8 +79,9 @@ function Get-ForgeCode {
         Write-Info "installing git (a minute)..."
         & winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent | Out-Null
         Update-PathFromRegistry
-        if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path 'C:\Program Files\Git\cmd')) {
-            $env:Path = "$env:Path;C:\Program Files\Git\cmd"
+        $gitCmd = [IO.Path]::Combine($env:ProgramFiles, 'Git', 'cmd')
+        if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $gitCmd)) {
+            $env:Path = "$env:Path;$gitCmd"
         }
     }
 

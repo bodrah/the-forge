@@ -171,8 +171,8 @@ function Test-Git {
     if ($Quick) {
         Install-WithWinget 'Git.Git' 'git'
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-            $g = 'C:\Program Files\Git\cmd'
-            if (Test-Path $g) { $env:Path = "$env:Path;$g" }
+            $g = [IO.Path]::Combine($env:ProgramFiles, 'Git', 'cmd')
+            if (Test-Path -LiteralPath $g) { $env:Path = "$env:Path;$g" }
         }
     }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -221,27 +221,50 @@ function Find-RunningComfy {
 function Test-LooksLikeComfy {
     param([string]$Path)
     if (-not $Path) { return $false }
-    return ((Test-Path (Join-Path $Path 'main.py')) -and (Test-Path (Join-Path $Path 'comfy')))
+    # Never let a missing drive or folder stop the installer: no drive layout is assumed.
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+        return ((Test-Path -LiteralPath ([IO.Path]::Combine($Path, 'main.py'))) -and
+                (Test-Path -LiteralPath ([IO.Path]::Combine($Path, 'comfy'))))
+    } catch { return $false }
+}
+
+function Get-LocalDriveRoots {
+    # The fixed disks this PC really has (C:\, maybe D:\, E:\ ...). Network and
+    # removable drives are skipped: they can be slow or not there.
+    try {
+        return @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } |
+                 ForEach-Object { $_.RootDirectory.FullName })
+    } catch { return @() }
 }
 
 function Find-ComfyOnDisk {
     Write-Step "Looking for ComfyUI on disk"
+    $docs = [Environment]::GetFolderPath('MyDocuments')
     $candidates = @(
-        (Join-Path $ForgeRoot 'ComfyUI'),
-        (Join-Path $env:USERPROFILE 'ComfyUI'),
-        (Join-Path $env:USERPROFILE 'Documents\ComfyUI'),
-        (Join-Path $env:USERPROFILE 'SwarmUI\dlbackend\ComfyUI'),
-        (Join-Path $env:USERPROFILE 'StabilityMatrix\Packages\ComfyUI'),
-        (Join-Path $ForgeDir 'ComfyUI'),
-        'C:\ComfyUI',
-        'D:\ComfyUI'
+        [IO.Path]::Combine($ForgeRoot, 'ComfyUI'),
+        [IO.Path]::Combine($env:USERPROFILE, 'ComfyUI'),
+        [IO.Path]::Combine($env:USERPROFILE, 'SwarmUI', 'dlbackend', 'ComfyUI'),
+        [IO.Path]::Combine($env:USERPROFILE, 'StabilityMatrix', 'Packages', 'ComfyUI'),
+        [IO.Path]::Combine($ForgeDir, 'ComfyUI')
     )
+    if ($docs) { $candidates += [IO.Path]::Combine($docs, 'ComfyUI') }
+    foreach ($root in Get-LocalDriveRoots) {
+        $candidates += [IO.Path]::Combine($root, 'ComfyUI')
+        $candidates += [IO.Path]::Combine($root, 'ComfyUI_windows_portable', 'ComfyUI')
+    }
     foreach ($c in $candidates) {
         if (Test-LooksLikeComfy $c) {
-            $script:ComfyDir = (Resolve-Path $c).Path
+            $start = [IO.Path]::Combine($c, 'start-comfyui.cmd')
+            # Our own ComfyUI without its start script = an earlier run stopped
+            # half way. Leave it to Install-Comfy, which carries on from there.
+            if ($c -eq [IO.Path]::Combine($ForgeRoot, 'ComfyUI') -and -not (Test-Path -LiteralPath $start)) {
+                Write-Info "found an unfinished ComfyUI from an earlier run - it will be finished"
+                return $false
+            }
+            $script:ComfyDir = (Resolve-Path -LiteralPath $c).Path
             Write-Ok "found $($script:ComfyDir)"
-            $start = Join-Path $script:ComfyDir 'start-comfyui.cmd'
-            if (Test-Path $start) { $script:ComfyStart = $start }
+            if (Test-Path -LiteralPath $start) { $script:ComfyStart = $start }
             return $true
         }
     }
@@ -390,9 +413,9 @@ function Get-StarterModel {
         $dest = Join-Path $ckpt $m.File
         $script:Starter += $m
         if (Test-Path $dest) { Write-Ok "$($m.File) is already there"; continue }
-        $drive = (Split-Path -Qualifier $ckpt).TrimEnd(':')
-        $free = [math]::Round((Get-PSDrive $drive).Free / 1GB, 1)
-        if ($free -lt ($m.GB + 2)) { Write-Warn "only $free GB free on ${drive}: - skipping $($m.Name)"; continue }
+        $free = -1
+        try { $free = [math]::Round(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($ckpt))).AvailableFreeSpace / 1GB, 1) } catch { }
+        if ($free -ge 0 -and $free -lt ($m.GB + 2)) { Write-Warn "only $free GB free there - skipping $($m.Name)"; continue }
         Write-Info "downloading $($m.Name) ($($m.GB) GB). This can take a while."
         & curl.exe -L --fail --retry 5 --retry-delay 5 -C - -o "$dest.part" $m.Url
         if ($LASTEXITCODE -eq 0) {

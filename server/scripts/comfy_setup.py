@@ -313,6 +313,9 @@ def venv_python(target: Path) -> Path:
 def get_comfy(target: Path, frozen: bool) -> None:
     if not shutil.which("git"):
         raise SystemExit("error: git is needed to get ComfyUI. Install git, then run the installer again.")
+    if (target / "main.py").is_file() and (target / "comfy").is_dir():
+        say("  ComfyUI was already downloaded here (an earlier run stopped) - continuing.")
+        return
     if target.exists() and any(target.iterdir()):
         raise SystemExit(f"error: {target} already exists and is not empty. Empty it, or pick another folder.")
     target.mkdir(parents=True, exist_ok=True)
@@ -336,7 +339,8 @@ def install(target: Path, gpu: dict, template: str, mode: str, port: int) -> dic
     get_comfy(target, frozen)
 
     say("\n==> Building ComfyUI's Python environment")
-    run(py + ["-m", "venv", str(target / "venv")])
+    if not venv_python(target).is_file():
+        run(py + ["-m", "venv", str(target / "venv")])
     vpy = str(venv_python(target))
     pip = [vpy, "-m", "pip", "install"]
     run(pip + ["--upgrade", "pip"])
