@@ -15,11 +15,10 @@
       3. Finds the graphics card and its VRAM, then installs ComfyUI with a
          template that fits it (NVIDIA CUDA with low-VRAM settings, AMD ROCm,
          DirectML or CPU). A ComfyUI you already have is used instead.
-      4. Downloads a free starter picture model (you pick realistic or anime).
-      5. Puts a "The Forge" icon on the desktop: it starts everything and
+      4. Puts a "The Forge" icon on the desktop: it starts everything and
          opens the browser.
 
-    It asks: press Enter to start, which drive (default C:), which kind of pictures.
+    It asks two things at most: press Enter to start, and which drive (default C:).
 
     Settings (optional environment variables):
       FORGE_DIR        where to put The Forge     (default: %USERPROFILE%\TheForge)
@@ -81,7 +80,7 @@ function Select-InstallFolder {
     $letters = @($drives | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
     $default = if ($letters -contains 'C') { 'C' } else { $env:SystemDrive.Substring(0, 1).ToUpper() }
     Write-Step "Which drive should The Forge go on?"
-    Write-Host "  It needs about 20 GB (programs + one picture model). More models need more."
+    Write-Host "  The programs need about 10 GB. Picture models need more (often 2-7 GB each)."
     foreach ($d in $drives) {
         $label = if ($d.VolumeLabel) { "  ($($d.VolumeLabel))" } else { '' }
         Write-Host ("    {0}:  {1,6} GB free{2}" -f $d.Name.Substring(0, 1).ToUpper(), [math]::Round($d.AvailableFreeSpace / 1GB), $label)
@@ -177,7 +176,7 @@ Write-Host ""
 Write-Host "  The Forge installer" -ForegroundColor Magenta
 Write-Host "  Make pictures on your own PC. Everything stays on this computer." -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "  This downloads about 10-20 GB (programs + one picture model)"
+Write-Host "  This downloads about 10 GB of programs"
 Write-Host "  and can take 30 minutes or more. You can use the PC meanwhile."
 Write-Host ""
 $null = Read-Host "  Press Enter to start (or close this window to stop)"
@@ -209,6 +208,10 @@ Write-Host ""
 Write-Host "  Double-click " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " on your desktop."
 Write-Host "  The first start takes a minute. Your browser then opens The Forge."
 Write-Host "  The first visit asks you to make your own login (name + password)."
+Write-Host ""
+Write-Host "  Picture models are not included. Put your model files (.safetensors) in:"
+if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))) { Write-Host "      $([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))" -ForegroundColor White }
+Write-Host "  or download them in The Forge: The Vault > The Grimoire > The Summoning Circle."
 Write-Host ""
 Write-Host "  To make a picture: open " -NoNewline; Write-Host "Quick Conjure" -ForegroundColor White -NoNewline; Write-Host ", type what you want, press Conjure."
 Write-Host ""

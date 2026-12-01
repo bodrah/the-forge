@@ -15,8 +15,7 @@
 #   3. Finds the graphics card and its VRAM, then installs ComfyUI with a
 #      template that fits it (NVIDIA CUDA with low-VRAM settings, AMD ROCm, CPU).
 #      A ComfyUI you already have is used instead.
-#   4. Downloads a free starter picture model (you pick realistic or anime).
-#   5. Adds a "The Forge" menu entry: it starts everything and opens the browser.
+#   4. Adds a "The Forge" menu entry: it starts everything and opens the browser.
 #
 # Settings (optional environment variables):
 #   FORGE_DIR        where to put The Forge     (default: ~/the-forge)
@@ -155,7 +154,7 @@ EOF
 # ── main ─────────────────────────────────────────────────────────────────
 printf '\n  %sThe Forge installer%s\n' "$P" "$N"
 printf '  %sMake pictures on your own PC. Everything stays on this computer.%s\n\n' "$D" "$N"
-printf '  This downloads about 10-20 GB (programs + one picture model)\n'
+printf '  This downloads about 10 GB of programs\n'
 printf '  and can take 30 minutes or more.\n\n'
 read -r -p "  Press Enter to start (or Ctrl+C to stop) " _ </dev/tty || true
 
@@ -187,6 +186,9 @@ step "All done"
 printf '\n  Open %sThe Forge%s from the app menu (or the desktop).\n' "$B" "$N"
 printf '  The first start takes a minute. Your browser then opens The Forge.\n'
 printf '  The first visit asks you to make your own login (name + password).\n\n'
+printf '  Picture models are not included. Put your model files (.safetensors) in:\n'
+[ -d "$ROOT/ComfyUI/models/checkpoints" ] && printf '      %s%s%s\n' "$B" "$ROOT/ComfyUI/models/checkpoints" "$N"
+printf '  or download them in The Forge: The Vault > The Grimoire > The Summoning Circle.\n\n'
 printf '  To make a picture: open %sQuick Conjure%s, type what you want, press Conjure.\n\n' "$B" "$N"
 info "Or start it in a terminal: $ROOT/server/scripts/start-the-forge.sh"
 info "Android app: https://github.com/$REPO/releases/latest"

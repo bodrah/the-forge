@@ -10,9 +10,8 @@
 #   2. Hunts for ComfyUI — first anything already running, then on disk.
 #   3. If there is none, installs one from a template that fits the graphics
 #      card (scripts/comfy_setup.py). The card and its VRAM are found first.
-#   4. Offers a free starter model, so pictures can be made at once.
-#   5. Writes config.yaml (model folders, ComfyUI address, VRAM size).
-#   6. Asks for the optional CivitAI and Hugging Face keys (not with --quick).
+#   4. Writes config.yaml (model folders, ComfyUI address, VRAM size).
+#   5. Asks for the optional CivitAI and Hugging Face keys (not with --quick).
 #
 # --quick asks only what cannot be guessed. An existing config.yaml is backed up.
 
@@ -35,7 +34,6 @@ EXTRA_ROOTS=()     # declared up front so `set -u` is happy when it stays empty
 COMFY_START=""     # start-comfyui.sh written by comfy_setup.py
 VRAM_GB=""         # graphics memory found on this PC
 GPU_TEXT=""
-STARTER_FILE=""; STARTER_STEPS=""; STARTER_CFG=""; STARTER_SAMPLER=""; STARTER_SCHED=""
 
 jget() { "$PYTHON" -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2], ""); print("" if v is None else v)' "$1" "$2"; }
 
@@ -339,50 +337,6 @@ gpu_info() {
     rm -f "$tmp"
 }
 
-# ── 6c. a starter model ──────────────────────────────────────────────────
-# Free, on Hugging Face, no login, CreativeML OpenRAIL-M; both fit 8 GB.
-starter_model() {
-    local ckpt="$COMFY_MODELS/checkpoints"
-    mkdir -p "$ckpt"
-    if [ "$QUICK" != "1" ] && [ -n "$(find "$ckpt" -name '*.safetensors' -print -quit 2>/dev/null)" ]; then
-        step "Models"
-        ok "picture model(s) already there"
-        return 0
-    fi
-    step "A picture model (needed to make anything)"
-    say "  What do you want to make?"
-    say "    1) Realistic photos and general art   (Juggernaut XL, 6.6 GB)"
-    say "    2) Anime and illustration             (Illustrious XL, 6.5 GB)"
-    say "    3) Both                               (13 GB)"
-    say "    4) Nothing now - I will add models myself"
-    local pick picks=()
-    pick="$(ask "Choose 1-4" "1")"
-    case "$pick" in 2) picks=(2) ;; 3) picks=(1 2) ;; 4) picks=() ;; *) picks=(1) ;; esac
-    for k in ${picks[@]+"${picks[@]}"}; do
-        local file url gb
-        if [ "$k" = "1" ]; then
-            file="Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors"; gb=7
-            url="https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/$file"
-            [ -z "$STARTER_FILE" ] && { STARTER_FILE="$file"; STARTER_STEPS=30; STARTER_CFG=4.5; STARTER_SAMPLER=dpmpp_2m; STARTER_SCHED=karras; }
-        else
-            file="Illustrious-XL-v2.0.safetensors"; gb=7
-            url="https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0/resolve/main/$file"
-            [ -z "$STARTER_FILE" ] && { STARTER_FILE="$file"; STARTER_STEPS=28; STARTER_CFG=5.5; STARTER_SAMPLER=euler_ancestral; STARTER_SCHED=normal; }
-        fi
-        if [ -f "$ckpt/$file" ]; then ok "$file is already there"; continue; fi
-        local free_gb
-        free_gb="$(df -Pk "$ckpt" | awk 'NR==2 {print int($4/1048576)}')"
-        if [ "${free_gb:-0}" -lt $((gb + 2)) ]; then warn "only ${free_gb} GB free - skipping $file"; continue; fi
-        say "  ${DIM}downloading $file. This can take a while.${N}"
-        if curl -fL --retry 5 --retry-delay 5 -C - -o "$ckpt/$file.part" "$url"; then
-            mv -f "$ckpt/$file.part" "$ckpt/$file"
-            ok "$file downloaded"
-        else
-            warn "the download stopped. Run the installer again to continue where it stopped."
-        fi
-    done
-}
-
 # ── 7. keys ──────────────────────────────────────────────────────────────
 collect_keys() {
     step "Download keys (both optional — press Enter to skip)"
@@ -458,19 +412,6 @@ write_config() {
         echo "  host: \"127.0.0.1\""
         echo "  port: 7860"
         echo ""
-        if [ -n "$STARTER_FILE" ]; then
-            echo "generation:"
-            echo "  checkpoint: $STARTER_FILE"
-            echo "  width: 832"
-            echo "  height: 1216"
-            echo "  steps: $STARTER_STEPS"
-            echo "  cfg: $STARTER_CFG"
-            echo "  sampler_name: $STARTER_SAMPLER"
-            echo "  scheduler: $STARTER_SCHED"
-            echo "  seed_mode: fixed"
-            echo "  timeout: 900"
-            echo ""
-        fi
         if [ -n "$VRAM_GB" ] && [ "${VRAM_GB%.*}" != "0" ]; then
             echo "# Found by the installer. The video settings size themselves from it."
             echo "ltx:"
@@ -580,7 +521,6 @@ main() {
     sort_out_comfy
     gpu_info
     resolve_model_paths
-    starter_model
     [ "$QUICK" = "1" ] || collect_keys
     install_forge
     write_config

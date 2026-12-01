@@ -37,8 +37,8 @@ The two apps are remote controls for the server. You always need the server.
 - Windows 10/11 or Linux (64-bit).
 - A graphics card: NVIDIA (8 GB VRAM or more is a good start) or a recent AMD card.
   It also runs on the CPU, but very slowly.
-- About 20 GB of free disk space for the programs and one picture model.
-- That is all. The installer gets Python, git, ComfyUI and a starter model by itself.
+- About 10 GB of free disk space for the programs, plus room for your picture models.
+- That is all. The installer gets Python, git and ComfyUI by itself.
 
 ## Install: one command
 
@@ -54,16 +54,17 @@ irm https://raw.githubusercontent.com/bodrah/the-forge/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/bodrah/the-forge/main/install.sh | bash
 ```
 
-It asks only a few things: press Enter to start, which drive to use (Windows, default C:,
-only if the PC has more than one), and which kind of pictures you want (realistic or anime). Then it works alone for 30 minutes or more. It:
+It asks two things at most: press Enter to start, and which drive to use (Windows, default
+C:, only if the PC has more than one). Then it works alone for 20 minutes or more. It:
 
 1. installs Python 3.12 and git if they are missing (Windows: with winget;
    Linux: it asks for your password once, only if something is missing),
 2. finds your graphics card and its VRAM,
 3. installs ComfyUI with a template that fits the card (see below),
-4. downloads one free picture model: **Juggernaut XL** (realistic) or
-   **Illustrious XL** (anime) - both fit an 8 GB card and need no account,
-5. puts a **The Forge** icon on the desktop.
+4. puts a **The Forge** icon on the desktop.
+
+Picture models are not included. Put your model files (`.safetensors`) in
+`TheForge\ComfyUI\models\checkpoints`, or download them in The Forge: The Vault > The Grimoire > The Summoning Circle.
 
 When it is done: double-click **The Forge**. Your browser opens it. The first visit asks
 you to make your own login. To make a picture, open **Quick Conjure**, type what you want,

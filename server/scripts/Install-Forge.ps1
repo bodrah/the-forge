@@ -13,9 +13,8 @@
       3. If there is none, installs one from a template that fits the graphics
          card (scripts\comfy_setup.py: NVIDIA CUDA, AMD ROCm frozen, AMD ROCm
          current, DirectML, CPU). The card and its VRAM are found first.
-      4. Offers a free starter model, so pictures can be made at once.
-      5. Writes config.yaml (model folders, ComfyUI address, VRAM size).
-      6. Asks for the optional CivitAI and Hugging Face keys (not with -Quick).
+      4. Writes config.yaml (model folders, ComfyUI address, VRAM size).
+      5. Asks for the optional CivitAI and Hugging Face keys (not with -Quick).
 
     -Quick asks only what cannot be guessed: it is for people who just want it
     to work. Nothing is overwritten without a backup.
@@ -48,19 +47,6 @@ $Quick     = [bool]$Quick -or ($env:FORGE_QUICK -eq '1')
 # what SwarmUI and other launchers hand out.
 $ProbePorts = @(8188, 8189, 8190, 7821, 7822, 7823, 7824, 8288, 8888)
 
-# Free starter models: on Hugging Face, no login, CreativeML OpenRAIL-M,
-# both fit an 8 GB card.
-$StarterModels = [ordered]@{
-    '1' = @{ Name = 'Juggernaut XL v9 - realistic photos and general art'; GB = 6.6
-             File = 'Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors'
-             Url  = 'https://huggingface.co/RunDiffusion/Juggernaut-XL-v9/resolve/main/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors'
-             Steps = 30; Cfg = 4.5; Sampler = 'dpmpp_2m'; Scheduler = 'karras' }
-    '2' = @{ Name = 'Illustrious XL v2.0 - anime and illustration'; GB = 6.5
-             File = 'Illustrious-XL-v2.0.safetensors'
-             Url  = 'https://huggingface.co/OnomaAIResearch/Illustrious-XL-v2.0/resolve/main/Illustrious-XL-v2.0.safetensors'
-             Steps = 28; Cfg = 5.5; Sampler = 'euler_ancestral'; Scheduler = 'normal' }
-}
-
 $script:ComfyDir    = ''
 $script:ComfyUrl    = ''
 $script:ComfyStart  = ''
@@ -71,7 +57,6 @@ $script:CivitaiKey  = ''
 $script:HfToken     = ''
 $script:VramGb      = 0
 $script:GpuText     = ''
-$script:Starter     = @()
 
 # ── looks ────────────────────────────────────────────────────────────────
 function Write-Step { param($m) Write-Host ""; Write-Host "==> " -ForegroundColor Magenta -NoNewline; Write-Host $m -ForegroundColor White }
@@ -390,43 +375,6 @@ function Resolve-ModelPaths {
     }
 }
 
-# ── 7. a starter model ───────────────────────────────────────────────────
-function Get-StarterModel {
-    $ckpt = Join-Path $script:ComfyModels 'checkpoints'
-    New-Item -ItemType Directory -Force -Path $ckpt | Out-Null
-    $have = @(Get-ChildItem $ckpt -File -Include *.safetensors, *.ckpt -Recurse -ErrorAction SilentlyContinue)
-    if ($have.Count -gt 0 -and -not $Quick) {
-        Write-Step "Models"
-        Write-Ok "$($have.Count) picture model(s) already there"
-        return
-    }
-    Write-Step "A picture model (needed to make anything)"
-    Write-Host "  What do you want to make?"
-    Write-Host "    1) Realistic photos and general art   (Juggernaut XL, 6.6 GB)"
-    Write-Host "    2) Anime and illustration             (Illustrious XL, 6.5 GB)"
-    Write-Host "    3) Both                               (13 GB)"
-    Write-Host "    4) Nothing now - I will add models myself"
-    $pick = Ask "Choose 1-4" "1"
-    $keys = switch ($pick) { '2' { @('2') } '3' { @('1', '2') } '4' { @() } default { @('1') } }
-    foreach ($k in $keys) {
-        $m = $StarterModels[$k]
-        $dest = Join-Path $ckpt $m.File
-        $script:Starter += $m
-        if (Test-Path $dest) { Write-Ok "$($m.File) is already there"; continue }
-        $free = -1
-        try { $free = [math]::Round(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($ckpt))).AvailableFreeSpace / 1GB, 1) } catch { }
-        if ($free -ge 0 -and $free -lt ($m.GB + 2)) { Write-Warn "only $free GB free there - skipping $($m.Name)"; continue }
-        Write-Info "downloading $($m.Name) ($($m.GB) GB). This can take a while."
-        & curl.exe -L --fail --retry 5 --retry-delay 5 -C - -o "$dest.part" $m.Url
-        if ($LASTEXITCODE -eq 0) {
-            Move-Item "$dest.part" $dest -Force
-            Write-Ok "$($m.File) downloaded"
-        } else {
-            Write-Warn "the download stopped. Run the installer again to continue where it stopped."
-        }
-    }
-}
-
 # ── 8. keys ──────────────────────────────────────────────────────────────
 function Get-Keys {
     Write-Step "Download keys (both optional - press Enter to skip)"
@@ -496,20 +444,6 @@ function Write-ForgeConfig {
     $lines.Add('  host: "127.0.0.1"')
     $lines.Add("  port: 7860")
     $lines.Add("")
-    if ($script:Starter.Count -gt 0) {
-        $m = $script:Starter[0]
-        $lines.Add("generation:")
-        $lines.Add("  checkpoint: $($m.File)")
-        $lines.Add("  width: 832")
-        $lines.Add("  height: 1216")
-        $lines.Add("  steps: $($m.Steps)")
-        $lines.Add("  cfg: $($m.Cfg)")
-        $lines.Add("  sampler_name: $($m.Sampler)")
-        $lines.Add("  scheduler: $($m.Scheduler)")
-        $lines.Add("  seed_mode: fixed")
-        $lines.Add("  timeout: 900")
-        $lines.Add("")
-    }
     if ($script:VramGb -gt 0) {
         $lines.Add("# Found by the installer. The video settings size themselves from it.")
         $lines.Add("ltx:")
@@ -601,7 +535,6 @@ Test-Python
 Resolve-Comfy
 Get-GpuInfo
 Resolve-ModelPaths
-Get-StarterModel
 if (-not $Quick) { Get-Keys }
 Install-Forge
 Write-ForgeConfig
