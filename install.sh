@@ -178,13 +178,31 @@ if [ -d "$HOME/Desktop" ]; then
 fi
 ok "a 'The Forge' entry is in the app menu (and on the desktop)"
 
+# Start by itself at every login (no browser), so it is always there.
+# To stop that: delete ~/.config/autostart/the-forge.desktop
+mkdir -p "$HOME/.config/autostart"
+cat > "$HOME/.config/autostart/the-forge.desktop" <<AUTOSTART
+[Desktop Entry]
+Type=Application
+Name=The Forge
+Comment=Start The Forge (ComfyUI + server) at login
+Exec="$ROOT/server/scripts/start-the-forge.sh" --no-browser
+Icon=$ROOT/server/prompt_factory/web/static/img/pwa/icon-192.png
+Terminal=false
+X-GNOME-Autostart-enabled=true
+AUTOSTART
+ok "The Forge starts by itself when you log in"
+
 if [ "${FORGE_DESKTOP:-0}" = "1" ] || { [ "$ADVANCED" = "1" ] && ask_yes_no "Install the desktop app too?" n; }; then
     install_desktop
 fi
 
+# Start it now: ComfyUI, the server, then the browser.
+nohup "$ROOT/server/scripts/start-the-forge.sh" >/dev/null 2>&1 &
+
 step "All done"
-printf '\n  Open %sThe Forge%s from the app menu (or the desktop).\n' "$B" "$N"
-printf '  The first start takes a minute. Your browser then opens The Forge.\n'
+printf '\n  The Forge is starting now. Your browser opens it in a minute or two.\n'
+printf '  From now on it starts by itself when you log in. %sThe Forge%s in the app menu opens it.\n' "$B" "$N"
 printf '  The first visit asks you to make your own login (name + password).\n\n'
 printf '  Picture models are not included. Put your model files (.safetensors) in:\n'
 [ -d "$ROOT/ComfyUI/models/checkpoints" ] && printf '      %s%s%s\n' "$B" "$ROOT/ComfyUI/models/checkpoints" "$N"

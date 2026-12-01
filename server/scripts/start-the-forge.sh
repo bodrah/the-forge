@@ -2,6 +2,7 @@
 # Start The Forge with one click: ComfyUI, then the server, then the browser.
 # The installer points the "The Forge" menu entry here. Anything already
 # running is left alone, so clicking twice is harmless. Logs: server/data/*.log
+# --no-browser: start everything but open no browser (the desktop app uses this).
 SERVER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LAUNCH="$SERVER/data/launch.json"
 PY="$SERVER/.venv/bin/python"
@@ -29,4 +30,4 @@ for _ in $(seq 1 120); do
     up "$FORGE_URL" && break
     sleep 2
 done
-xdg-open "$FORGE_URL" >/dev/null 2>&1 &
+[ "${1:-}" = "--no-browser" ] || xdg-open "$FORGE_URL" >/dev/null 2>&1 &

@@ -1,6 +1,8 @@
 # Start The Forge with one click: ComfyUI, then the server, then the browser.
 # The installer points the "The Forge" desktop icon here. Anything already
 # running is left alone, so clicking twice is harmless.
+# -NoBrowser: start everything but open no browser (the desktop app uses this).
+param([switch]$NoBrowser)
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -29,4 +31,4 @@ for ($i = 0; $i -lt 120; $i++) {
     if (Test-Up $forgeUrl) { break }
     Start-Sleep -Seconds 2
 }
-Start-Process $forgeUrl
+if (-not $NoBrowser) { Start-Process $forgeUrl }

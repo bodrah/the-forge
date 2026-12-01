@@ -201,13 +201,22 @@ New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'The Forge.lnk
 New-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge.lnk') $ps $startArgs $server $icon
 Write-Ok "a 'The Forge' icon is on the desktop and in the Start menu"
 
+# Start by itself at every Windows login (minimized, no browser), so it is
+# always there. To stop that: delete "The Forge" from the Startup folder
+# (Win+R, type shell:startup).
+New-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'The Forge.lnk') $ps "$startArgs -NoBrowser" $server $icon
+Write-Ok "The Forge starts by itself when you log in to Windows"
+
 if ($env:FORGE_DESKTOP -eq '1' -or ($Advanced -and (Ask-YesNo "Install the desktop app too?" 'n'))) { Install-Desktop $root }
+
+# Start it now: ComfyUI, the server, then the browser.
+Start-Process -FilePath $ps -ArgumentList $startArgs -WorkingDirectory $server
 
 Write-Step "All done"
 Write-Host ""
-Write-Host "  Double-click " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " on your desktop."
-Write-Host "  The first start takes a minute. Your browser then opens The Forge."
+Write-Host "  The Forge is starting now. Your browser opens it in a minute or two."
 Write-Host "  The first visit asks you to make your own login (name + password)."
+Write-Host "  From now on it starts by itself when you log in. The " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " icon opens it."
 Write-Host ""
 Write-Host "  Picture models are not included. Put your model files (.safetensors) in:"
 if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))) { Write-Host "      $([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))" -ForegroundColor White }

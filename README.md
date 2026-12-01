@@ -96,14 +96,18 @@ Prefer to read the script first? Download the repository, look at `install.ps1` 
 
 ### 1. Start The Forge and make your login
 
-1. Double-click **The Forge** on the desktop (Linux: in the app menu).
-   It starts ComfyUI, then The Forge, then opens your browser at <http://127.0.0.1:7860>.
+1. The installer starts The Forge for you at the end, and from then on it starts by
+   itself every time you log in to the PC. Your browser opens <http://127.0.0.1:7860>.
+   To open it later: double-click **The Forge** on the desktop (Linux: in the app menu).
    The first start can take a minute or two.
 2. The first visit says *"First entry — forge your login"*. Pick a name and a password,
    then click **Forge my login**. This account is the owner: it can change every setting.
 
 Two small windows (ComfyUI and The Forge) wait minimized in the taskbar. Closing them
-stops The Forge. The icon starts it again.
+stops The Forge until the next login, or until you click the icon.
+
+Do not want it to start at login? Windows: press `Win+R`, type `shell:startup`, delete
+**The Forge** there. Linux: delete `~/.config/autostart/the-forge.desktop`.
 
 ### 2. Add your download keys (CivitAI and Hugging Face)
 
@@ -216,6 +220,7 @@ and set `serve.host` in `server/config.yaml`. Do not open it to the public inter
 Set `FORGE_DESKTOP=1` before the install command to get it. It downloads `ForgeDesk-windows.exe` or `ForgeDesk-linux.x86_64`
 from the [latest release](https://github.com/bodrah/the-forge/releases/latest) and adds a
 menu entry. On first start, type your server address (for example `http://127.0.0.1:7860`).
+If the server is on the same PC and not running, the app starts it by itself and waits for it.
 To build it yourself, see [desktop/README.md](desktop/README.md).
 
 ## Android app
@@ -227,8 +232,16 @@ On first start, type your server address. To build it yourself, see
 
 ## Update
 
-Run the install command again. It pulls the new version; your `config.yaml`, data,
-outputs and models stay as they are.
+From inside The Forge (owner account):
+
+1. **Settings** > **The Vault** > **Update The Forge**.
+2. Click **Check GitHub**. It lists what is new.
+3. Click **Update now**. It gets the new files (and the newest desktop app, if you
+   have it), and installs new packages when needed.
+4. Click **Restart to finish**. The page reloads with the new version.
+
+Or run the install command again. Either way your `config.yaml`, keys, pictures and
+models stay as they are.
 
 ## Folders
 

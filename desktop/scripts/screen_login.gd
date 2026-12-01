@@ -1,10 +1,12 @@
 extends Control
 
 const Art = preload("res://scripts/forge_art.gd")
+const LocalForge = preload("res://scripts/local_forge.gd")
 
 signal logged_in
 
 var _setup := false
+var _autostart_tried := false
 var _user: LineEdit
 var _password: LineEdit
 var _url: LineEdit
@@ -121,6 +123,8 @@ func _check_status() -> void:
 		_message.add_theme_color_override("font_color", Art.SKULL)
 		_message.text = "The Forge has no login yet. The first one you enter becomes the owner."
 	elif not res.ok:
+		if await _autostart(str(res.error)):
+			return
 		_message.add_theme_color_override("font_color", Art.DANGER)
 		_message.text = _explain(str(res.error))
 
@@ -130,6 +134,42 @@ static func _explain(err: String) -> String:
 	if err.begins_with("Could not reach"):
 		return err + "\nThe Forge server is not running. Start it with the \"The Forge\" icon on the desktop, wait a minute, then click Enter again."
 	return err
+
+
+## No server answers, and the address is this PC: start the installed Forge
+## (ComfyUI + server) and wait for it. Tried once per app start.
+## Returns true when it took over (the screen then shows the result).
+func _autostart(err: String) -> bool:
+	if _autostart_tried or not err.begins_with("Could not reach"):
+		return false
+	if OS.get_environment("FORGE_DESK_SELFTEST") != "":
+		return false
+	if not LocalForge.is_local(ForgeApi.base_url):
+		return false
+	var script := LocalForge.start_script()
+	if script == "":
+		return false
+	_autostart_tried = true
+	if LocalForge.start(script) < 0:
+		return false
+	_submit.disabled = true
+	_set_waiting(true, "The Forge was not running, so it is starting now (ComfyUI and the server). The first start can take a minute or two…")
+	for i in 90:
+		await get_tree().create_timer(2.0).timeout
+		if not is_inside_tree():
+			return true
+		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status")
+		if not is_inside_tree():
+			return true
+		if res.ok:
+			_submit.disabled = false
+			_check_status()
+			return true
+	_submit.disabled = false
+	_set_waiting(false, "")
+	_message.add_theme_color_override("font_color", Art.DANGER)
+	_message.text = "The Forge did not start within 3 minutes. Open the minimized \"The Forge\" window in the taskbar and read its last lines."
+	return true
 
 
 func _submit_login() -> void:
@@ -154,6 +194,8 @@ func _submit_login() -> void:
 	_submit.disabled = false
 	if res.ok and ForgeApi.has_session():
 		logged_in.emit()
+		return
+	if not res.ok and await _autostart(str(res.error)):
 		return
 	_set_waiting(false, "")
 	_message.add_theme_color_override("font_color", Art.DANGER)

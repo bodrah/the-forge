@@ -8121,6 +8121,28 @@ def create_app(config_path: str | None = None) -> FastAPI:
         }.get(p.suffix.lower())
         return FileResponse(p, media_type=media, content_disposition_type="inline")
 
+    # ── Update The Forge from GitHub (owner only: no access rule opens it) ──
+    @app.get("/api/forge/update/check")
+    def forge_update_check():
+        from prompt_factory import self_update
+
+        try:
+            return self_update.check(cfg())
+        except Exception as e:  # noqa: BLE001 - shown on the page
+            return {"ok": False, "error": f"Could not ask GitHub: {e}"}
+
+    @app.post("/api/forge/update/run")
+    def forge_update_run():
+        from prompt_factory import self_update
+
+        return self_update.start(cfg())
+
+    @app.get("/api/forge/update/status")
+    def forge_update_status():
+        from prompt_factory import self_update
+
+        return self_update.status()
+
     # ── Self-restart (system-agnostic) ────────────────────────────────────────
     @app.post("/api/restart")
     def api_restart():

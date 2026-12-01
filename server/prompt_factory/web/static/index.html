@@ -1451,6 +1451,19 @@
         </div>
         <p class="hint">The LoRA list is saved here. It is re-read from the server after 1 minute. If the server cannot be reached, the saved copy is used. Thumbnails live in the browser's own cache; clear them with the browser's "clear site data".</p>
       </div>
+      <div class="scene-box vault-box" id="forgeUpdateBox">
+        <h3 class="vault-h"><span class="vault-rune">⬆</span> Update The Forge
+          <span class="hint">— gets the newest version from GitHub</span></h3>
+        <p class="hint">Checks GitHub for a newer version of The Forge (server, web page and, if installed, the desktop app). Your settings, pictures and models are kept.</p>
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:.6rem">
+          <button type="button" id="btnFuCheck">Check GitHub</button>
+          <button type="button" id="btnFuRun" class="primary" disabled>⬆ Update now</button>
+          <button type="button" id="btnFuRestart" class="primary" hidden>↻ Restart to finish</button>
+          <span class="hint" id="fuStatus"></span>
+        </div>
+        <ul id="fuChanges" class="hint"></ul>
+        <pre id="fuLog" class="log" hidden></pre>
+      </div>
       <div class="scene-box vault-box" id="updateBox">
         <h3 class="vault-h"><span class="vault-rune">🔄</span> Update
           <span class="hint">— checks this device and sends the files it needs</span></h3>
@@ -1887,6 +1900,7 @@
   <script src="/static/multiuser.js?v=20261027-2"></script>
   <script src="/static/storage.js?v=1"></script>
   <script src="/static/update.js?v=1"></script>
+  <script src="/static/forge_update.js?v=1"></script>
 </body>
 </html>
 

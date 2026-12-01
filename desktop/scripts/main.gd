@@ -53,6 +53,8 @@ func _ready() -> void:
 			err = preload("res://scripts/panel_settings.gd").self_test()
 		if err == "":
 			err = preload("res://scripts/push_stream.gd").self_test()
+		if err == "":
+			err = preload("res://scripts/local_forge.gd").self_test()
 		if err != "":
 			push_error(err)
 			print("SELFTEST_FAIL ", err)
