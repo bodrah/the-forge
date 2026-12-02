@@ -31,6 +31,24 @@ def _up(url: str) -> bool:
         return False
 
 
+def _process_in(folder: Path) -> bool:
+    """Is a program from this ComfyUI folder already running (maybe still loading)?"""
+    try:
+        import psutil  # in requirements.txt
+    except ImportError:
+        return False
+    root = str(folder.resolve()).lower()
+    for p in psutil.process_iter(["exe", "cmdline"]):
+        try:
+            exe = (p.info.get("exe") or "").lower()
+            cmd = " ".join(p.info.get("cmdline") or []).lower()
+        except Exception:  # noqa: BLE001 - a process may vanish while we look
+            continue
+        if exe.startswith(root) or (root in cmd and ("main.py" in cmd or "start-comfyui" in cmd)):
+            return True
+    return False
+
+
 def ensure_running(cfg: dict | None = None) -> str:
     """Start ComfyUI if this install made it and it does not answer. Returns what happened."""
     if os.environ.get("FORGE_NO_COMFY_AUTOSTART"):
@@ -45,6 +63,8 @@ def ensure_running(cfg: dict | None = None) -> str:
         return "no ComfyUI start script"
     if _up(url):
         return "ComfyUI is already running"
+    if _process_in(Path(start).parent):
+        return "ComfyUI is already starting (its program is running)"
     try:
         if time.time() - float(MARK.read_text(encoding="utf-8").strip() or 0) < START_GRACE_S:
             return "ComfyUI is already starting"

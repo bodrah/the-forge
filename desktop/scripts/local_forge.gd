@@ -50,6 +50,44 @@ static func start_script() -> String:
 	return ""
 
 
+## The folder the installer made (it holds server/), or "" when none is found.
+static func install_root() -> String:
+	var s := start_script()
+	return "" if s == "" else s.get_base_dir().get_base_dir().get_base_dir()
+
+
+## The last lines The Forge wrote to its error log (hidden windows have no screen),
+## so a crash shows on the loading screen instead of a silent wait.
+static func log_tail(count := 6, names: Array = ["forge.err.log", "forge.log"]) -> String:
+	var root := install_root()
+	if root == "":
+		return ""
+	for name in names:
+		var p := root.path_join("server").path_join("data").path_join(name)
+		if not FileAccess.file_exists(p):
+			continue
+		var text := FileAccess.get_file_as_string(p)
+		var lines: Array = []
+		for line in text.split("\n"):
+			var t := line.strip_edges()
+			if t != "":
+				lines.append(t.substr(0, 140))
+		if not lines.is_empty():
+			return "\n".join(lines.slice(max(0, lines.size() - count)))
+	return ""
+
+
+## Run the start script again (it leaves anything already running alone).
+static func restart_if_down(url: String) -> bool:
+	if OS.get_environment("FORGE_DESK_SELFTEST") != "" or not is_local(url):
+		return false
+	var script := start_script()
+	if script == "" or start(script) < 0:
+		return false
+	started_msec = Time.get_ticks_msec()
+	return true
+
+
 ## When this app last ran the start script (msec since the app started), -1 = never.
 static var started_msec := -1
 

@@ -15,11 +15,25 @@ COMFY_START="$(get comfy_start)"
 FORGE_URL="$(get forge_url)"; FORGE_URL="${FORGE_URL:-http://127.0.0.1:7860}"
 mkdir -p "$SERVER/data"
 
-if ! up "$FORGE_URL"; then
+# Is a program of this install already running from that folder (maybe still
+# loading, so not answering yet)? Then do not start a second copy.
+# starting <folder> <pattern>: a process matching <pattern> works in <folder>.
+starting() {
+    [ -n "$1" ] || return 1
+    local pid
+    for pid in $(pgrep -f -- "$2" 2>/dev/null); do
+        [ "$(readlink -f "/proc/$pid/cwd" 2>/dev/null)" = "$(readlink -f "$1")" ] && return 0
+    done
+    return 1
+}
+COMFY_DIR=""; [ -n "$COMFY_START" ] && COMFY_DIR="$(dirname "$COMFY_START")"
+
+if ! up "$FORGE_URL" && ! starting "$SERVER" "prompt_factory serve"; then
     # The server starts ComfyUI itself when it starts (prompt_factory/comfy_autostart.py),
     # so only one of them ever starts it.
     nohup "$SERVER/start-forge.sh" >> "$SERVER/data/forge.log" 2>&1 &
-elif [ -n "$COMFY_START" ] && [ -x "$COMFY_START" ] && ! up "$COMFY_URL/system_stats"; then
+elif up "$FORGE_URL" && [ -n "$COMFY_START" ] && [ -x "$COMFY_START" ] && ! up "$COMFY_URL/system_stats" \
+        && ! starting "$COMFY_DIR" "main.py"; then
     # The server already runs, but ComfyUI does not (closed or crashed): start it.
     nohup "$COMFY_START" >> "$SERVER/data/comfyui.log" 2>&1 &
 fi

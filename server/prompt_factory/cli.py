@@ -588,6 +588,14 @@ def cmd_ltx_run(args) -> int:
 def cmd_serve(args) -> int:
     """Launch web UI (default localhost; optional Tailscale via config host=auto)."""
     cfg = _cfg(args)
+    # ComfyUI first: it takes the longest to load, so it loads while the rest
+    # (model scan, setup checks) runs.
+    try:
+        from prompt_factory.comfy_autostart import ensure_running
+
+        print("ComfyUI:", ensure_running(cfg))
+    except Exception as e:  # noqa: BLE001 - never stop the server for this
+        print(f"ComfyUI autostart skipped: {e}")
     if cfg.get("scan", {}).get("on_open", True):
         print("Scanning models…")
         try:
@@ -609,12 +617,6 @@ def cmd_serve(args) -> int:
         print("Character pack:", ensure_character_file(cfg))
     except Exception as e:  # noqa: BLE001
         print(f"character pack check skipped: {e}")
-    try:
-        from prompt_factory.comfy_autostart import ensure_running
-
-        print("ComfyUI:", ensure_running(cfg))
-    except Exception as e:  # noqa: BLE001 - never stop the server for this
-        print(f"ComfyUI autostart skipped: {e}")
     from prompt_factory.web.app import run_server
 
     run_server(host=host, port=port, config_path=getattr(args, "config", None))

@@ -137,7 +137,7 @@ static func _explain(err: String) -> String:
 
 
 ## No server answers, and the address is this PC: start the installed Forge
-## (ComfyUI + server) and wait for it. Tried once per app start.
+## (ComfyUI + server) and wait for it - as long as it takes.
 ## Returns true when it took over (the screen then shows the result).
 func _autostart(err: String) -> bool:
 	if _autostart_tried or not err.begins_with("Could not reach"):
@@ -156,22 +156,36 @@ func _autostart(err: String) -> bool:
 		LocalForge.started_msec = Time.get_ticks_msec()
 	_autostart_tried = true
 	_submit.disabled = true
-	_set_waiting(true, "The Forge was not running, so it is starting now (ComfyUI and the server). The first start can take a minute or two…")
-	for i in 90:
+	# On this PC "connection refused" only means "not started yet": never give up.
+	# Start it again every minute; after a minute, show the end of its error log.
+	var t0 := Time.get_ticks_msec()
+	var last_start := Time.get_ticks_msec()
+	while is_inside_tree():
+		var secs := int((Time.get_ticks_msec() - t0) / 1000.0)
+		var text := "The Forge is starting (ComfyUI and the server). The first start can take a few minutes… (%d s)" % secs
+		if secs >= 60:
+			var tail := LocalForge.log_tail()
+			if tail != "":
+				text += "\n\nLast lines of server\\data\\forge.err.log:\n" + tail
+		_set_waiting(true, text)
 		await get_tree().create_timer(2.0).timeout
 		if not is_inside_tree():
 			return true
-		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status")
+		# The address was changed to another PC: stop waiting for this one.
+		if not LocalForge.is_local(ForgeApi.normalize_url(_url.text)):
+			break
+		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status", null, false, 6.0)
 		if not is_inside_tree():
 			return true
 		if res.ok:
 			_submit.disabled = false
 			_check_status()
 			return true
+		if Time.get_ticks_msec() - last_start > 60000:
+			LocalForge.restart_if_down(ForgeApi.base_url)
+			last_start = Time.get_ticks_msec()
 	_submit.disabled = false
 	_set_waiting(false, "")
-	_message.add_theme_color_override("font_color", Art.DANGER)
-	_message.text = "The Forge did not start within 3 minutes. Open the minimized \"The Forge\" window in the taskbar and read its last lines."
 	return true
 
 

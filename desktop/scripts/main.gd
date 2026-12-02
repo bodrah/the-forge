@@ -331,8 +331,10 @@ func _load_sections() -> void:
 ## at all goes straight on to the login screen, where its address can be changed.
 ## After 3 minutes a "Continue anyway" button appears, so nobody is ever stuck.
 func _wait_until_ready() -> void:
-	var local: bool = preload("res://scripts/local_forge.gd").is_local(ForgeApi.base_url)
+	const LocalForge = preload("res://scripts/local_forge.gd")
+	var local: bool = LocalForge.is_local(ForgeApi.base_url)
 	var t0 := Time.get_ticks_msec()
+	var last_start := Time.get_ticks_msec()
 	_ready_skipped = false
 	if local:
 		_show_splash(ready_text(false, false, 0))
@@ -351,7 +353,16 @@ func _wait_until_ready() -> void:
 		if not forge_ok and not local:
 			break             # another PC: the login screen shows the error and the address
 		var secs := int((Time.get_ticks_msec() - t0) / 1000.0)
-		_show_splash(ready_text(forge_ok, comfy_ok, secs))
+		# On this PC "connection refused" only means "not started yet": never give
+		# up. Start it again every minute (the script leaves running parts alone),
+		# and after a minute show the end of the log of the part that is missing.
+		var tail := ""
+		if local and secs >= 60:
+			if Time.get_ticks_msec() - last_start > 60000:
+				LocalForge.restart_if_down(ForgeApi.base_url)
+				last_start = Time.get_ticks_msec()
+			tail = LocalForge.log_tail(5, ["comfyui.err.log", "comfyui.log"] if forge_ok else ["forge.err.log", "forge.log"])
+		_show_splash(ready_text(forge_ok, comfy_ok, secs, tail))
 		if _splash_skip:
 			_splash_skip.visible = secs >= 180
 		await get_tree().create_timer(2.0).timeout
@@ -359,13 +370,17 @@ func _wait_until_ready() -> void:
 		_splash_skip.visible = false
 
 
-static func ready_text(forge_ok: bool, comfy_ok: bool, secs: int) -> String:
+static func ready_text(forge_ok: bool, comfy_ok: bool, secs: int, tail := "") -> String:
 	var lines: Array = ["Starting The Forge…", ""]
 	lines.append(("✓ " if forge_ok else "… ") + "The Forge server" + ("" if forge_ok else " — starting"))
 	lines.append(("✓ " if comfy_ok else "… ") + "ComfyUI, which makes the pictures" + ("" if comfy_ok else " — starting"))
 	if secs >= 30:
 		lines.append("")
-		lines.append("The first start can take a few minutes (%d s)." % secs)
+		lines.append("The first start can take a few minutes (%d s). It keeps trying." % secs)
+	if tail != "":
+		lines.append("")
+		lines.append("Last lines of its log:")
+		lines.append(tail)
 	return "\n".join(lines)
 
 
