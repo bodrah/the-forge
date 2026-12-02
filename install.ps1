@@ -183,7 +183,17 @@ function Install-Desktop {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'ForgeDesk.exe'
     try {
-        Invoke-WebRequest "https://github.com/$Repo/releases/latest/download/ForgeDesk-windows.exe" -OutFile "$exe.part"
+        # Three tries: one failed download must not leave an icon that opens the browser.
+        for ($try = 1; $try -le 3; $try++) {
+            try {
+                Invoke-WebRequest "https://github.com/$Repo/releases/latest/download/ForgeDesk-windows.exe" -OutFile "$exe.part"
+                break
+            } catch {
+                if ($try -eq 3) { throw }
+                Write-Warn "the desktop app download failed (try $try of 3); trying again in 20 seconds"
+                Start-Sleep -Seconds 20
+            }
+        }
         if (Test-Path -LiteralPath $exe) {
             # a running copy can be renamed, not overwritten
             Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue

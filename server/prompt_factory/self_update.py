@@ -247,6 +247,7 @@ def _desktop_update(repo: str) -> None:
     dest = REPO_ROOT / "desktop-app" / DESKTOP_FILE
     if dest.is_file() and dest.stat().st_size == int(asset.get("size") or -1):
         _say("Desktop app: already the newest.")
+        fix_windows_icons(dest)
         return
     _say("Downloading the newest desktop app...")
     part = dest.with_name(dest.name + ".part")
@@ -266,3 +267,34 @@ def _desktop_update(repo: str) -> None:
     if os.name != "nt":
         dest.chmod(0o755)
     _say("Desktop app updated (it is used the next time it opens).")
+    fix_windows_icons(dest)
+
+
+def fix_windows_icons(app: Path, folders: list[str] | None = None) -> list[str]:
+    """An install whose app download failed got a "The Forge" icon that opens the
+    browser (PowerShell + Start-TheForge.ps1). Now that the app is here, point
+    that icon at the app. Only those fallback icons are changed; folders = the
+    shortcut folders to look in (default: Desktop and Start menu)."""
+    if os.name != "nt" or not Path(app).is_file():
+        return []
+    q = str(app).replace("'", "''")
+    if folders is None:
+        where = ('"$([Environment]::GetFolderPath(\'Desktop\'))\\The Forge.lnk", '
+                 '"$([Environment]::GetFolderPath(\'Programs\'))\\The Forge\\The Forge.lnk"')
+    else:
+        where = ", ".join("'" + (str(Path(f) / "The Forge.lnk")).replace("'", "''") + "'" for f in folders)
+    ps = (
+        f"$app = '{q}'; $sh = New-Object -ComObject WScript.Shell; "
+        f"foreach ($p in {where}) {{ if (Test-Path -LiteralPath $p) {{ $lk = $sh.CreateShortcut($p); "
+        "if ($lk.Arguments -like '*Start-TheForge.ps1*') { $lk.TargetPath = $app; $lk.Arguments = ''; "
+        "$lk.WorkingDirectory = (Split-Path $app); $lk.Save(); 'fixed ' + $p } } }"
+    )
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, text=True, timeout=60, creationflags=0x08000000)
+    except Exception:  # noqa: BLE001 - an icon is not worth failing the update for
+        return []
+    fixed = [ln[6:] for ln in (r.stdout or "").splitlines() if ln.startswith("fixed ")]
+    if fixed:
+        _say("The Forge icon now opens the desktop app.")
+    return fixed
