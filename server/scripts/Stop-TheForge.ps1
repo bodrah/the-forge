@@ -41,3 +41,5 @@ foreach ($port in $ports) {
         if ($top) { & taskkill.exe /PID $top /T /F | Out-Null }
     }
 }
+# Everything is stopped: forget "ComfyUI is starting", so the next start starts it at once.
+Remove-Item -LiteralPath (Join-Path $server 'data\comfy_starting.txt') -Force

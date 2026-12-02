@@ -147,7 +147,7 @@ func _autostart(err: String) -> bool:
 	if not LocalForge.is_local(ForgeApi.base_url):
 		return false
 	# Started already at app launch (main.gd)? Then only wait for it.
-	if not LocalForge.recently_started():
+	if not LocalForge.started():
 		var script := LocalForge.start_script()
 		if script == "":
 			return false
@@ -156,10 +156,9 @@ func _autostart(err: String) -> bool:
 		LocalForge.started_msec = Time.get_ticks_msec()
 	_autostart_tried = true
 	_submit.disabled = true
-	# On this PC "connection refused" only means "not started yet": never give up.
-	# Start it again every minute; after a minute, show the end of its error log.
+	# On this PC "connection refused" only means "not started yet": never give up,
+	# keep waiting. After a minute, show the end of its error log.
 	var t0 := Time.get_ticks_msec()
-	var last_start := Time.get_ticks_msec()
 	while is_inside_tree():
 		var secs := int((Time.get_ticks_msec() - t0) / 1000.0)
 		var text := "The Forge is starting (ComfyUI and the server). The first start can take a few minutes… (%d s)" % secs
@@ -181,9 +180,6 @@ func _autostart(err: String) -> bool:
 			_submit.disabled = false
 			_check_status()
 			return true
-		if Time.get_ticks_msec() - last_start > 60000:
-			LocalForge.restart_if_down(ForgeApi.base_url)
-			last_start = Time.get_ticks_msec()
 	_submit.disabled = false
 	_set_waiting(false, "")
 	return true

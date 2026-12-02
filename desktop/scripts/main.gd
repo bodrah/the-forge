@@ -148,7 +148,11 @@ func _boot() -> void:
 		if res.ok and bool(res.json.get("authenticated", false)):
 			await _open_desk()
 			return
-		ForgeApi.clear_session()
+		# Forget the saved login only when the server ANSWERED "not logged in".
+		# No answer (still starting, or "Continue anyway") keeps it: the login
+		# screen then logs in by itself as soon as the server answers.
+		if int(res.get("status", 0)) > 0:
+			ForgeApi.clear_session()
 	if _closing:
 		return
 	_show_login()
@@ -334,7 +338,6 @@ func _wait_until_ready() -> void:
 	const LocalForge = preload("res://scripts/local_forge.gd")
 	var local: bool = LocalForge.is_local(ForgeApi.base_url)
 	var t0 := Time.get_ticks_msec()
-	var last_start := Time.get_ticks_msec()
 	_ready_skipped = false
 	if local:
 		_show_splash(ready_text(false, false, 0))
@@ -354,14 +357,11 @@ func _wait_until_ready() -> void:
 			break             # another PC: the login screen shows the error and the address
 		var secs := int((Time.get_ticks_msec() - t0) / 1000.0)
 		# On this PC "connection refused" only means "not started yet": never give
-		# up. Start it again every minute (the script leaves running parts alone),
-		# and after a minute show the end of the log of the part that is missing.
+		# up, keep waiting (the app started it once at launch). After a minute,
+		# show the end of the log of the part that is missing.
 		var tail := ""
 		if local and secs >= 60:
-			if Time.get_ticks_msec() - last_start > 60000:
-				LocalForge.restart_if_down(ForgeApi.base_url)
-				last_start = Time.get_ticks_msec()
-			tail = LocalForge.log_tail(5, ["comfyui.err.log", "comfyui.log"] if forge_ok else ["forge.err.log", "forge.log"])
+			tail =LocalForge.log_tail(5, ["comfyui.err.log", "comfyui.log"] if forge_ok else ["forge.err.log", "forge.log"])
 		_show_splash(ready_text(forge_ok, comfy_ok, secs, tail))
 		if _splash_skip:
 			_splash_skip.visible = secs >= 180

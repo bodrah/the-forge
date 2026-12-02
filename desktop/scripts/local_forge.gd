@@ -77,24 +77,13 @@ static func log_tail(count := 6, names: Array = ["forge.err.log", "forge.log"]) 
 	return ""
 
 
-## Run the start script again (it leaves anything already running alone).
-static func restart_if_down(url: String) -> bool:
-	if OS.get_environment("FORGE_DESK_SELFTEST") != "" or not is_local(url):
-		return false
-	var script := start_script()
-	if script == "" or start(script) < 0:
-		return false
-	started_msec = Time.get_ticks_msec()
-	return true
-
-
-## When this app last ran the start script (msec since the app started), -1 = never.
+## When this app ran the start script (msec since the app started), -1 = never.
 static var started_msec := -1
 
 
-## App launch: when the server is on this PC, run the start script. It starts
-## The Forge server if it is down (the server then starts ComfyUI), or ComfyUI
-## alone if only ComfyUI is down; anything running is left alone.
+## App launch: when the server is on this PC, run the start script ONCE. It
+## checks The Forge and ComfyUI: one that is not running is started (the server
+## then starts ComfyUI); one that runs is left alone. Nothing is restarted later.
 static func launch_check(url: String) -> bool:
 	if OS.get_environment("FORGE_DESK_SELFTEST") != "" or not is_local(url):
 		return false
@@ -105,9 +94,9 @@ static func launch_check(url: String) -> bool:
 	return true
 
 
-## Did this app start The Forge in the last few minutes (so do not start it twice)?
-static func recently_started() -> bool:
-	return started_msec >= 0 and Time.get_ticks_msec() - started_msec < 180000
+## Did this app already run the start script (then it only waits, never twice)?
+static func started() -> bool:
+	return started_msec >= 0
 
 
 ## Windows only: when the app closes, stop The Forge and ComfyUI of this install.
