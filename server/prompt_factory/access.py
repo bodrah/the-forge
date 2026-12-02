@@ -18,6 +18,8 @@ Rule = tuple[str, str]
 COMMON: list[Rule] = [
     ("GET", r"^/$"),
     ("*", r"^/api/auth/(me|logout|password)$"),
+    # two yes/no answers: is The Forge up, does its ComfyUI answer (app loading screen)
+    ("GET", r"^/api/ready$"),
     ("GET", r"^/static/"),
     # Shared tab. Each route re-checks the grant itself.
     ("*", r"^/api/shared/"),

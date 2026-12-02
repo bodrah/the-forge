@@ -21,6 +21,8 @@ var _desk: Control
 var _splash: Control
 var _splash_bar: ProgressBar
 var _splash_label: Label
+var _splash_skip: Button
+var _ready_skipped := false
 var _section_box: VBoxContainer
 var _section_labels: Dictionary = {}
 var _section_bars: Dictionary = {}
@@ -55,6 +57,10 @@ func _ready() -> void:
 			err = preload("res://scripts/push_stream.gd").self_test()
 		if err == "":
 			err = preload("res://scripts/local_forge.gd").self_test()
+		if err == "":
+			var rt := ready_text(true, false, 40)
+			if rt.find("✓ The Forge server") < 0 or rt.find("… ComfyUI") < 0 or rt.find("few minutes") < 0:
+				err = "loading screen text: " + rt
 		if err != "":
 			push_error(err)
 			print("SELFTEST_FAIL ", err)
@@ -131,6 +137,9 @@ func _boot() -> void:
 	await get_tree().process_frame
 	if not is_inside_tree() or _closing:
 		return
+	await _wait_until_ready()
+	if not is_inside_tree() or _closing:
+		return
 	_show_splash("Checking the login…")
 	if ForgeApi.has_session():
 		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status")
@@ -204,6 +213,11 @@ func _show_splash(text: String) -> void:
 		_splash_bar.show_percentage = false
 		_splash_bar.custom_minimum_size = Vector2(0, 16)
 		box.add_child(_splash_bar)
+		_splash_skip = Button.new()
+		_splash_skip.text = "Continue anyway"
+		_splash_skip.visible = false
+		_splash_skip.pressed.connect(func(): _ready_skipped = true)
+		box.add_child(_splash_skip)
 		_section_box = VBoxContainer.new()
 		_section_box.add_theme_constant_override("separation", 8)
 		_section_box.visible = false
@@ -310,6 +324,49 @@ func _load_sections() -> void:
 		var section_bar: ProgressBar = _section_bars[section_id]
 		section_bar.value = 100
 	await get_tree().process_frame
+
+
+## Nothing shows until The Forge and its ComfyUI both answer; the loading screen
+## says which one it still waits for. A server on another PC that does not answer
+## at all goes straight on to the login screen, where its address can be changed.
+## After 3 minutes a "Continue anyway" button appears, so nobody is ever stuck.
+func _wait_until_ready() -> void:
+	var local: bool = preload("res://scripts/local_forge.gd").is_local(ForgeApi.base_url)
+	var t0 := Time.get_ticks_msec()
+	_ready_skipped = false
+	if local:
+		_show_splash(ready_text(false, false, 0))
+	while is_inside_tree() and not _closing and not _ready_skipped:
+		var res: Dictionary = await ForgeApi.request("GET", "/api/ready", null, false, 6.0)
+		if not is_inside_tree() or _closing:
+			return
+		var forge_ok := int(res.get("status", 0)) > 0
+		var comfy_ok := false
+		if res.ok and typeof(res.json) == TYPE_DICTIONARY:
+			comfy_ok = bool(res.json.get("comfy", false))
+		elif forge_ok:
+			comfy_ok = true   # an older Forge without this check: it answering is enough
+		if forge_ok and comfy_ok:
+			break
+		if not forge_ok and not local:
+			break             # another PC: the login screen shows the error and the address
+		var secs := int((Time.get_ticks_msec() - t0) / 1000.0)
+		_show_splash(ready_text(forge_ok, comfy_ok, secs))
+		if _splash_skip:
+			_splash_skip.visible = secs >= 180
+		await get_tree().create_timer(2.0).timeout
+	if _splash_skip:
+		_splash_skip.visible = false
+
+
+static func ready_text(forge_ok: bool, comfy_ok: bool, secs: int) -> String:
+	var lines: Array = ["Starting The Forge…", ""]
+	lines.append(("✓ " if forge_ok else "… ") + "The Forge server" + ("" if forge_ok else " — starting"))
+	lines.append(("✓ " if comfy_ok else "… ") + "ComfyUI, which makes the pictures" + ("" if comfy_ok else " — starting"))
+	if secs >= 30:
+		lines.append("")
+		lines.append("The first start can take a few minutes (%d s)." % secs)
+	return "\n".join(lines)
 
 
 func _hide_splash() -> void:

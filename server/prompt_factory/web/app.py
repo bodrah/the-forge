@@ -572,7 +572,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     # /api/agent/pair is open because a fresh render box has no login and no
     # browser — a one-shot pairing code is what stands in for the password.
     _AUTH_OPEN_EXACT = {"/login", "/api/auth/status", "/api/auth/login", "/api/auth/setup",
-                        "/api/agent/pair"}
+                        "/api/agent/pair", "/api/ready"}
     # The manifest must be readable while logged out — Android fetches it
     # before the user ever signs in, and a 302 to /login breaks PWA install.
     # /api/agentbox/ is the loopback proxy to a dial-in render box. The Forge's
@@ -1150,6 +1150,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
             out = apply_prefix(out, style_prefix())
         return {"prompt": out, "model": model, "kind": body.kind}
+
+    @app.get("/api/ready")
+    def api_ready():
+        """Open, no login: is The Forge up, and does its ComfyUI answer? Two yes/no
+        answers and nothing else - the desktop app's loading screen waits on them."""
+        try:
+            _c = load_config(cfg_holder["path"])
+            _up = bool(ComfyClient(_c["paths"].get("comfy_url", "http://127.0.0.1:8188")).alive())
+        except Exception:
+            _up = False
+        return {"forge": True, "comfy": _up}
 
     @app.get("/api/health")
     def health():
