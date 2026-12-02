@@ -167,7 +167,16 @@ If you already had ComfyUI, its own `models` folder is used.
    click **Search**, then summon the one you want.
 3. Running downloads show under **Active rituals**, finished ones under **Completed rituals**.
 
-**Way B: copy the files yourself**
+**Way B: download it yourself, then Summon from this PC**
+
+1. Download a model file (`.safetensors`, `.gguf`, ...) from the model's website, in your browser.
+2. In **The Summoning Circle**, at **Summon from this PC**, click **Browse…** and pick the file
+   (or **Folder…** for a folder of them), then click **Summon**.
+3. The Forge reads the file to know what it is (checkpoint, LoRA and its family, VAE, text
+   encoder, upscaler, ...), shows where it goes, and MOVES it into the right models folder.
+   **Type** lets you correct it when the guess is wrong. It shows in the download list.
+
+**Way C: copy the files yourself**
 
 1. Download a model file (`.safetensors`) from the model's website.
 2. Put it into the matching folder from the table above.

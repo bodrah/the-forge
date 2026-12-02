@@ -410,6 +410,8 @@ def _run_job(job_id: str) -> None:
             _run_remote_job(job_id)
         elif source == "huggingface" and repo_id and repo_file:
             _download_hf(job_id, repo_id, repo_file, dest, hf_token)
+        elif source == "local":
+            _move_local(job_id, Path(url), dest)
         else:
             _download_range(job_id, url, dest, bearer=api_key or hf_token or None)
         with _lock:
@@ -467,6 +469,64 @@ def _run_job(job_id: str) -> None:
             if job.meta:
                 job.meta.pop("_api_key", None)
                 job.meta.pop("_hf_token", None)
+
+
+def _move_local(job_id: str, src: Path, dest: Path) -> None:
+    """Summon from this PC: MOVE a model file the user downloaded into the models
+    folder. Same drive: one rename, instant. Another drive: copied in pieces with
+    progress (cancel works), checked, and only then the original is deleted."""
+    import os
+    import shutil
+
+    if not src.is_file():
+        raise RuntimeError(f"the file is gone: {src}")
+    size = src.stat().st_size
+    _update_progress(job_id, 0, size)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        same_drive = os.stat(src).st_dev == os.stat(dest.parent).st_dev
+    except OSError:
+        same_drive = False
+    if same_drive:
+        os.replace(src, dest)
+        _update_progress(job_id, size, size)
+        return
+    partial = dest.with_suffix(dest.suffix + ".partial")
+    done = 0
+    try:
+        with src.open("rb") as fin, partial.open("wb") as fout:
+            while True:
+                with _lock:
+                    st = _jobs[job_id].status if _jobs.get(job_id) else None
+                    if st in ("cancelled", "paused"):
+                        raise RuntimeError("cancelled")
+                buf = fin.read(8 * 1024 * 1024)
+                if not buf:
+                    break
+                fout.write(buf)
+                done += len(buf)
+                _update_progress(job_id, done, size)
+            fout.flush()
+            os.fsync(fout.fileno())
+    except BaseException:
+        partial.unlink(missing_ok=True)       # the original is untouched
+        raise
+    if partial.stat().st_size != size:
+        partial.unlink(missing_ok=True)
+        raise RuntimeError("the copy is not complete; the original was left in place")
+    partial.replace(dest)
+    try:
+        shutil.copystat(src, dest)
+    except OSError:
+        pass
+    try:
+        src.unlink()
+    except OSError as e:
+        with _lock:
+            job = _jobs.get(job_id)
+            if job:
+                job.meta = {**(job.meta or {}), "note": f"copied; the original could not be deleted ({e})"}
+    _update_progress(job_id, size, size)
 
 
 def _update_progress(job_id: str, done: int, total: int) -> None:

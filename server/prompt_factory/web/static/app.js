@@ -13752,8 +13752,14 @@ setInterval(() => {
   let want;
   try { want = localStorage.getItem("pf_active_tab"); } catch (_) { return; }
   if (!want || want === "generate") return;
-  const btn = document.querySelector(`.tabs button[data-tab="${want}"]`);
-  if (btn) btn.click();
+  // After the WHOLE script has run: a tab's own code may use variables declared
+  // further down. Clicking right here threw "Cannot access ... before
+  // initialization" (Quick Conjure's history), and that error stopped every line
+  // of this file below it (feature hiding, Summon from this PC, ...).
+  setTimeout(() => {
+    const btn = document.querySelector(`.tabs button[data-tab="${want}"]`);
+    if (btn && !btn.classList.contains("feature-off")) btn.click();
+  }, 0);
 })();
 
 // ── Decree: bounce the GPU driver after video gens ─────────────────────
@@ -16000,3 +16006,63 @@ async function installFeature(f) {
 
 loadFeatures(false);
 setInterval(() => loadFeatures(false), 60000);
+
+/* ── Summon from this PC ───────────────────────────────────────────────────
+ * A model the user downloaded (in the browser, say) is MOVED into the right
+ * models folder: The Forge reads the file to know what it is (checkpoint,
+ * LoRA + family, VAE, ...). Each move shows in the download list. */
+(() => {
+  const go = $("#btnDlLocal");
+  if (!go) return;
+  const out = $("#dlLocalOut");
+  const say = (t) => { if (out) out.textContent = t; };
+  api("/api/downloads/local/types").then((d) => {
+    const sel = $("#dlLocalType");
+    if (!sel || !d || !Array.isArray(d.types)) return;
+    sel.innerHTML = "";
+    d.types.forEach((t) => {
+      const o = document.createElement("option");
+      o.value = t.id;
+      o.textContent = t.label;
+      sel.appendChild(o);
+    });
+  }).catch(() => {});
+  const pick = async (folder) => {
+    say(folder ? "Choose a folder in the window that opened on the Forge PC…" : "Choose a file in the window that opened on the Forge PC…");
+    try {
+      const r = await api("/api/downloads/local/pick", { method: "POST", body: JSON.stringify({ folder }) });
+      if (r.path) { $("#dlLocalPath").value = r.path; say(""); } else say("Nothing chosen.");
+    } catch (e) {
+      say("The file chooser does not work here: type the path instead. (" + e.message + ")");
+    }
+  };
+  $("#btnDlLocalPick").onclick = () => pick(false);
+  $("#btnDlLocalDir").onclick = () => pick(true);
+  const describe = (it) => it.skip
+    ? `• ${it.filename}: left where it is (${it.skip})`
+    : `• ${it.filename} → ${it.subdir}/   (${it.why})`;
+  go.onclick = async () => {
+    const path = ($("#dlLocalPath").value || "").trim();
+    const type = ($("#dlLocalType") || {}).value || "auto";
+    if (!path) { say("Type or choose a file or folder first."); return; }
+    say("Reading the file…");
+    let plan;
+    try {
+      plan = await api("/api/downloads/local", { method: "POST", body: JSON.stringify({ path, type, dry_run: true }) });
+    } catch (e) { say("ERROR: " + e.message); return; }
+    const todo = (plan.items || []).filter((it) => !it.skip);
+    const lines = (plan.items || []).map(describe).join("\n");
+    if (!todo.length) { say("Nothing to move.\n" + lines); return; }
+    if (!confirm(`Move ${todo.length} file(s) into ${plan.models_root}?\n\n${lines}\n\nThe file is MOVED (not copied).`)) {
+      say("Not moved.");
+      return;
+    }
+    try {
+      const r = await api("/api/downloads/local", { method: "POST", body: JSON.stringify({ path, type }) });
+      say(`Moving ${r.queued} file(s). Progress is in the download list.\n` + (r.items || []).map(describe).join("\n"));
+      $("#dlLocalPath").value = "";
+      if (typeof refreshDlJobs === "function") refreshDlJobs();
+    } catch (e) { say("ERROR: " + e.message); }
+  };
+  $("#dlLocalPath").addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+})();

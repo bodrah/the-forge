@@ -56,6 +56,11 @@ var _sys_save: Button
 var _sys_locked := true
 
 var _dl_url: LineEdit
+# Summon from this PC: a model the user downloaded is moved into the right folder.
+var _dl_local: LineEdit
+var _dl_local_type: OptionButton
+var _dl_local_out: Label
+var _dl_local_dialog: FileDialog
 var _dl_box: OptionButton
 var _dl_all: CheckBox
 var _dl_source: OptionButton
@@ -173,6 +178,10 @@ var _re_path: RegEx
 
 
 static func self_test() -> String:
+	if local_line({"filename": "a.safetensors", "subdir": "loras/anima", "why": "a LoRA"}) != "• a.safetensors → loras/anima/   (a LoRA)":
+		return "summon from this PC: plan line wrong"
+	if local_line({"filename": "b.gguf", "skip": "it is already in the models folder"}).find("left where it is") < 0:
+		return "summon from this PC: skip line wrong"
 	var have := {}
 	for row in PANES:
 		have[str(row[0])] = true
@@ -1992,6 +2001,20 @@ func _paint_grimoire(map: Dictionary, boxes: Dictionary) -> void:
 	_dl_url.placeholder_text = "https://civitai.com/models/… or a download link"
 	_dl_url.text_submitted.connect(_resolve_submit)
 	_btn(link_row, "Summon", _resolve_link)
+	var local_row := _row(summon)
+	_dl_local = _field(local_row, "Summon from this PC — a model file you downloaded, or a folder of them", false, 420)
+	_dl_local.placeholder_text = "C:\\Users\\you\\Downloads\\model.safetensors"
+	_dl_local.tooltip_text = "The Forge reads what kind of model it is and MOVES it into the right models folder."
+	_dl_local.text_submitted.connect(func(_t: String) -> void: _summon_local())
+	_btn(local_row, "Browse…", _pick_local.bind(false))
+	_btn(local_row, "Folder…", _pick_local.bind(true))
+	_dl_local_type = _opt(local_row, "Type")
+	_add_opt(_dl_local_type, "Auto (read the file)", "auto")
+	_dl_local_type.select(0)
+	_fill_local_types()
+	_btn(local_row, "Summon", _summon_local)
+	_dl_local_out = _wrap("", Art.MUTED)
+	summon.add_child(_dl_local_out)
 	var controls := _row(summon)
 	_dl_box = _opt(controls, "Summon into")
 	_fill_dl_boxes(boxes)
@@ -4858,3 +4881,92 @@ func _save_gpu(on: bool, box: CheckBox) -> void:
 		_say(str(res.error), true)
 		return
 	_say("GPU bounce on. It fires after each video." if on else "GPU bounce off.")
+
+
+# ── Summon from this PC ──────────────────────────────────────────────────
+## The model types the server knows (Auto first).
+func _fill_local_types() -> void:
+	var res: Dictionary = await ForgeApi.request("GET", "/api/downloads/local/types", null, false, 15.0)
+	if not is_instance_valid(_dl_local_type) or not res.ok:
+		return
+	var types = res.json.get("types", [])
+	if typeof(types) != TYPE_ARRAY or types.is_empty():
+		return
+	_dl_local_type.clear()
+	for t in types:
+		_add_opt(_dl_local_type, str(t.get("label", t.get("id", ""))), str(t.get("id", "auto")))
+	_dl_local_type.select(0)
+
+
+## Browse: on this PC the app's own file window; with a server on another PC,
+## the server opens its chooser there (someone must sit at that PC).
+func _pick_local(folder: bool) -> void:
+	const LocalForge = preload("res://scripts/local_forge.gd")
+	if LocalForge.is_local(ForgeApi.base_url):
+		if _dl_local_dialog == null:
+			_dl_local_dialog = FileDialog.new()
+			_dl_local_dialog.access = FileDialog.ACCESS_FILESYSTEM
+			_dl_local_dialog.use_native_dialog = true
+			_dl_local_dialog.file_selected.connect(func(p: String) -> void: _dl_local.text = p)
+			_dl_local_dialog.dir_selected.connect(func(p: String) -> void: _dl_local.text = p)
+			add_child(_dl_local_dialog)
+		_dl_local_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR if folder else FileDialog.FILE_MODE_OPEN_FILE
+		_dl_local_dialog.filters = PackedStringArray([] if folder else ["*.safetensors, *.gguf, *.ckpt, *.pt, *.pth, *.bin, *.onnx, *.sft ; Model files"])
+		var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+		if downloads != "":
+			_dl_local_dialog.current_dir = downloads
+		_dl_local_dialog.popup_centered_ratio(0.6)
+		return
+	_dl_local_out.text = "The file window opens on the Forge PC…"
+	var res: Dictionary = await ForgeApi.request("POST", "/api/downloads/local/pick", {"folder": folder}, false, 620.0)
+	if not is_instance_valid(_dl_local):
+		return
+	if res.ok and str(res.json.get("path", "")) != "":
+		_dl_local.text = str(res.json["path"])
+		_dl_local_out.text = ""
+	else:
+		_dl_local_out.text = "Nothing chosen. Type the path of the file on the Forge PC instead."
+
+
+static func local_line(it: Dictionary) -> String:
+	if str(it.get("skip", "")) != "":
+		return "• %s: left where it is (%s)" % [it.get("filename", ""), it["skip"]]
+	return "• %s → %s/   (%s)" % [it.get("filename", ""), it.get("subdir", ""), it.get("why", "")]
+
+
+func _summon_local() -> void:
+	var path := _dl_local.text.strip_edges()
+	if path == "":
+		_dl_local_out.text = "Type or choose a file or folder first."
+		return
+	var mtype := str(_chosen(_dl_local_type)) if _dl_local_type else "auto"
+	_dl_local_out.text = "Reading the file…"
+	var plan: Dictionary = await ForgeApi.request("POST", "/api/downloads/local", {"path": path, "type": mtype, "dry_run": true}, false, 60.0)
+	if not is_instance_valid(_dl_local_out):
+		return
+	if not plan.ok:
+		_dl_local_out.text = "Could not summon: " + str(plan.error)
+		return
+	var lines: Array = []
+	var todo := 0
+	for it in plan.json.get("items", []):
+		lines.append(local_line(it))
+		if str(it.get("skip", "")) == "":
+			todo += 1
+	if todo == 0:
+		_dl_local_out.text = "Nothing to move.\n" + "\n".join(PackedStringArray(lines))
+		return
+	var text := "Move %d file(s) into %s?\n\n%s\n\nThe file is MOVED, not copied." % [todo, str(plan.json.get("models_root", "")), "\n".join(PackedStringArray(lines))]
+	if desk and not await desk.confirm("Summon from this PC?", text, "Move", "Not now"):
+		_dl_local_out.text = "Not moved."
+		return
+	var res: Dictionary = await ForgeApi.request("POST", "/api/downloads/local", {"path": path, "type": mtype}, false, 60.0)
+	if not is_instance_valid(_dl_local_out):
+		return
+	if not res.ok:
+		_dl_local_out.text = "Could not summon: " + str(res.error)
+		return
+	_dl_local_out.text = "Moving %d file(s). Progress is in the download list below." % int(res.json.get("queued", 0))
+	_dl_local.text = ""
+	_jobs_poll = true
+	_refresh_jobs()

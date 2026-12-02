@@ -1548,6 +1548,19 @@
         </div>
 
         <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:.4rem">
+          <label class="grow" title="A model you downloaded yourself. The Forge reads what kind it is and MOVES it into the right models folder on this PC.">Summon from this PC — a model file you downloaded, or a folder of them
+            <input id="dlLocalPath" placeholder="C:\Users\you\Downloads\model.safetensors" />
+          </label>
+          <button type="button" id="btnDlLocalPick" title="Choose a model file on the PC that runs The Forge">Browse…</button>
+          <button type="button" id="btnDlLocalDir" title="Choose a folder: every model file in it is summoned">Folder…</button>
+          <label title="Auto reads the file. Pick a type when Auto is wrong.">Type
+            <select id="dlLocalType"><option value="auto">Auto (read the file)</option></select>
+          </label>
+          <button type="button" id="btnDlLocal" class="primary">Summon</button>
+        </div>
+        <p class="hint" id="dlLocalOut" style="white-space:pre-line"></p>
+
+        <div class="row" style="align-items:flex-end;flex-wrap:wrap;margin-top:.4rem">
           <label title="Which machine receives the file. Another box downloads it itself — the file never passes through this PC.">Summon into
             <select id="dlBox"><option value="">This PC</option></select>
           </label>

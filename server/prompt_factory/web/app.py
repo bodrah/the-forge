@@ -9608,6 +9608,81 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(400, "cannot cancel")
         return {"ok": True, "id": job_id}
 
+    # ── Summon from this PC (owner only: not in access.py) ─────────────────
+    @app.post("/api/downloads/local")
+    def api_downloads_local(body: dict):
+        """MOVE model files the user already downloaded into the right models
+        folder (read from the file: checkpoint, LoRA + family, VAE, ...). A
+        folder: every model file directly in it. dry_run=true only says what
+        would happen. Each move is a job in the download list."""
+        from prompt_factory.downloads import download_manager
+        from prompt_factory.downloads import local as _local
+
+        c = cfg()
+        root = download_manager.models_root_from_cfg(c)
+        mtype = str(body.get("type") or "auto")
+        if mtype not in {t for t, _ in _local.TYPES}:
+            raise HTTPException(400, f"unknown type: {mtype}")
+        p = _local.plan(str(body.get("path") or ""), root, mtype)
+        if not p["ok"]:
+            raise HTTPException(400, p["error"])
+        if body.get("dry_run"):
+            return p
+        jobs = []
+        for it in p["items"]:
+            if it.get("skip"):
+                continue
+            job = download_manager.enqueue(
+                url=it["path"], filename=it["filename"], subdir=it["subdir"], models_root=root,
+                source="local", model_type=it["type"], family=it.get("family") or None,
+                meta={"local": True, "from": it["path"]})
+            it["job"] = job.id
+            jobs.append(job.to_dict())
+        return {**p, "queued": len(jobs), "jobs": jobs}
+
+    @app.get("/api/downloads/local/types")
+    def api_downloads_local_types():
+        from prompt_factory.downloads import local as _local
+
+        return {"types": [{"id": t, "label": lbl} for t, lbl in _local.TYPES]}
+
+    @app.post("/api/downloads/local/pick")
+    def api_downloads_local_pick(body: dict | None = None):
+        """Open a file (or folder) chooser ON THE FORGE PC, like the LTX folder
+        picker (tkinter in its own process). Starts in the Downloads folder."""
+        import os as _os
+        import subprocess as _sp
+        import sys as _sys
+
+        folder = bool((body or {}).get("folder"))
+        start = str(Path.home() / "Downloads")
+        picker = (
+            "import tkinter as tk, sys, os\n"
+            "from tkinter import filedialog\n"
+            "r=tk.Tk(); r.withdraw()\n"
+            "try:\n"
+            "    r.attributes('-topmost', True)\n"
+            "except Exception:\n"
+            "    pass\n"
+            f"start={start!r}\n"
+            "start=start if os.path.isdir(start) else os.path.expanduser('~')\n"
+            + ("p=filedialog.askdirectory(title='Folder with model files', initialdir=start)\n" if folder else
+               "p=filedialog.askopenfilename(title='Model file to summon', initialdir=start, filetypes=["
+               "('Model files','*.safetensors *.gguf *.ckpt *.pt *.pth *.bin *.onnx *.sft'),('All files','*.*')])\n")
+            + "sys.stdout.write(p or '')\n"
+        )
+        kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 600}
+        if _os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        try:
+            res = _sp.run([_sys.executable, "-c", picker], **kwargs)
+        except Exception as e:
+            raise HTTPException(500, f"file chooser unavailable: {e}") from e
+        path = (res.stdout or "").strip()
+        if not path and res.returncode != 0:
+            raise HTTPException(500, "file chooser unavailable on this PC: type the path instead")
+        return {"ok": bool(path), "path": path}
+
     @app.post("/api/downloads/refresh")
     def api_downloads_refresh():
         from prompt_factory.downloads import download_manager
