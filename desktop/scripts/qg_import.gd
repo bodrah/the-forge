@@ -27,6 +27,8 @@ const ALIASES := {
 	"size": ["size", "resolution"],
 	"steps": ["steps"],
 	"cfg": ["cfg"],
+	"sampler_name": ["sampler", "sampler_name"],
+	"scheduler": ["scheduler", "schedule"],
 	"face_redraw": ["face_redraw", "repaint_faces", "face_repaint"],
 	"face_strength": ["face_strength"],
 	"face_prompt": ["face_prompt", "face_detail_prompt"],
@@ -138,6 +140,9 @@ static func normalize(raw: Dictionary) -> Dictionary:
 	for k in ["checkpoint", "character", "face_prompt", "face_model", "box"]:
 		if o.has(k):
 			out[k] = _text(o[k])
+	for k in ["sampler_name", "scheduler"]:
+		if o.has(k) and _text(o[k]) != "":
+			out[k] = _text(o[k]).to_lower()
 	for k in ["width", "height", "steps"]:
 		if o.has(k) and _int(o[k]) != null:
 			out[k] = _int(o[k])
@@ -378,6 +383,15 @@ static func body_for(item: Dictionary, page: Dictionary, check: Dictionary, arch
 	var cfg = item.get("cfg", null)
 	if cfg == null:
 		cfg = Profiles.cfg_for(profile) if (other_model and profile != "") else page.get("cfg", null)
+	# Sampler / scheduler: the prompt's own, else (another model) that family's
+	# default, else the page's.
+	var pair: Array = Profiles.sampling_for(profile) if (other_model and profile != "") else []
+	var sampler = item.get("sampler_name", null)
+	if sampler == null:
+		sampler = pair[0] if pair.size() == 2 else page.get("sampler_name", null)
+	var scheduler = item.get("scheduler", null)
+	if scheduler == null:
+		scheduler = pair[1] if pair.size() == 2 else page.get("scheduler", null)
 	var instance := str(check.get("box", ""))
 	if instance == "":
 		instance = str(page.get("instance", ""))
@@ -403,6 +417,8 @@ static func body_for(item: Dictionary, page: Dictionary, check: Dictionary, arch
 		"checkpoint": ck if ck != "" else null,
 		"image_profile": profile if profile != "" else null,
 		"cfg": cfg,
+		"sampler_name": sampler,
+		"scheduler": scheduler,
 		"steps": item.get("steps", page.get("steps", null)),
 		"width": item.get("width", page.get("width", null)),
 		"height": item.get("height", page.get("height", null)),
@@ -496,6 +512,7 @@ static func template_text() -> String:
 			"character": "MyCharacter",
 			"negative": "lowres, blurry, watermark",
 			"width": 896, "height": 1152, "steps": 8, "cfg": 1,
+			"sampler": "euler", "scheduler": "simple",
 			"count": 1, "face_redraw": false,
 		},
 		"jobs": [
@@ -525,8 +542,10 @@ static func _weight_text(w: float) -> String:
 	return s
 
 
-static func page_from_form(checkpoint: String, negative: String, character_name: String, width: int, height: int, steps: int, cfg: float, count: int, loras: Array) -> Dictionary:
+static func page_from_form(checkpoint: String, negative: String, character_name: String, width: int, height: int, steps: int, cfg: float, count: int, loras: Array, sampler := "", scheduler := "") -> Dictionary:
 	return {
+		"sampler_name": sampler if sampler != "" else null,
+		"scheduler": scheduler if scheduler != "" else null,
 		"checkpoint": checkpoint,
 		"negative": negative,
 		"character_name": character_name,
@@ -604,7 +623,16 @@ static func _self_test_body() -> String:
 	var body := body_for({"prompt": "k", "checkpoint": "krea2_x.safetensors"}, page, {"box": "", "explicit": false}, {}, false)
 	if float(body["cfg"]) != 1.0:
 		return "another model did not get its family CFG: %s" % str(body["cfg"])
-	var same := body_for({"prompt": "n"}, page, {"box": "", "explicit": false}, {}, true)
+	if str(body["sampler_name"]) != "euler" or str(body["scheduler"]) != "simple":
+		return "another model did not get its family sampler/scheduler: %s %s" % [body["sampler_name"], body["scheduler"]]
+	var own := body_for({"prompt": "k", "checkpoint": "krea2_x.safetensors", "scheduler": "karras"}, page, {"box": "", "explicit": false}, {}, false)
+	if str(own["scheduler"]) != "karras":
+		return "a prompt's own scheduler was not kept: %s" % str(own["scheduler"])
+	if str(normalize({"prompt": "p", "Schedule": "Beta", "sampler": "DPMPP_2M"}).get("scheduler", "")) != "beta":
+		return "the scheduler field of an import was not read"
+	var same := body_for({"prompt": "n"}, page.merged({"sampler_name": "heun", "scheduler": "karras"}), {"box": "", "explicit": false}, {}, true)
+	if str(same["scheduler"]) != "karras" or str(same["sampler_name"]) != "heun":
+		return "the page's sampler/scheduler was not used: %s %s" % [same["sampler_name"], same["scheduler"]]
 	if float(same["cfg"]) != 4.0 or same["jail"] != true or same["instance"] != "local":
 		return "page values not used: %s" % str(same)
 	var pinned := body_for({"prompt": "n", "box": "box2"}, page.merged({"balance": true}), {"box": "box2", "explicit": true}, {}, false)

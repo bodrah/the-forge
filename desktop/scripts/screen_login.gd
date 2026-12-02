@@ -29,9 +29,16 @@ func _ready() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
+	# The card scrolls when the screen is too short for it (big text size),
+	# so the Enter button is always reachable.
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(480, 0)
 	center.add_child(card)
@@ -44,7 +51,12 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	pad.add_child(box)
-	box.add_child(Art.mascot(Vector2(210, 168)))
+	# First thing on the screen: people who see poorly can make it all bigger.
+	box.add_child(preload("res://scripts/ui_display.gd").size_row())
+	var mascot := Art.mascot(Vector2(210, 168))
+	box.add_child(mascot)
+	# Short screen: the mascot steps aside, the form gets the room.
+	resized.connect(func() -> void: mascot.visible = size.y <= 0.0 or size.y >= 760.0)
 	var title := Art.heading("THE FORGE", 26)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)

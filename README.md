@@ -190,6 +190,9 @@ If you already had ComfyUI, its own `models` folder is used.
 4. **Resolution**: 832 × 1216 (portrait) or 1216 × 832 (landscape) suits SDXL models;
    use 512 × 768 for SD 1.5 models.
 5. **Steps** 25–30 and **CFG** 4–7 are good starting values. **Images**: how many to make.
+   **Sampler** and **Scheduler**: when you pick a model, they change to the pair its family
+   is made for (Anima, Flux, Krea 2: euler + simple; Illustrious / SDXL: euler_ancestral +
+   normal). You can pick others. An import file can set them per prompt (`"sampler"`, `"scheduler"`).
 6. Click **✨ Conjure**. The picture appears when it is done; the **Queue** tab shows progress.
 
 All your pictures are in the **Gallery** tab, and saved as files in `server/outputs`.
@@ -223,6 +226,11 @@ Windows: the installer installs it by default (set `FORGE_DESKTOP=0` to skip it)
 [latest release](https://github.com/bodrah/the-forge/releases/latest). On first start, type your server address (for example `http://127.0.0.1:7860`).
 When the server is on the same PC, the app starts The Forge and ComfyUI if they are not running,
 and on Windows closing the app stops them again.
+
+**Text size and font** (for people who see poorly): the login screen has **A-** / **A+**
+buttons, and **Settings** > **Text & display** has the text size (100–300 %), easy-to-read
+fonts and bold text. Text size zooms the whole app together, so the layout keeps its shape.
+Keys anywhere in the app: **Ctrl +** bigger, **Ctrl -** smaller, **Ctrl 0** back to 100 %.
 To build it yourself, see [desktop/README.md](desktop/README.md).
 
 ## Android app
@@ -241,6 +249,10 @@ From inside The Forge (owner account):
 3. Click **Update now**. It gets the new files (and the newest desktop app, if you
    have it), and installs new packages when needed.
 4. Click **Restart to finish**. The page reloads with the new version.
+
+The server does not start, so there is no Settings page? The desktop app's loading screen
+shows **Update The Forge and try again** after a minute: it gets the new files without the
+server, then starts The Forge again (log: `server/data/update.log`).
 
 Or run the install command again. Either way your `config.yaml`, keys, pictures and
 models stay as they are.

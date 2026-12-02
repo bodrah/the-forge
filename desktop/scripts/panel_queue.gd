@@ -112,8 +112,10 @@ func _ready() -> void:
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	board.add_child(preview)
 
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 8)
+	# Wraps onto a new line when space is short (big text size, small window).
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	actions.add_theme_constant_override("v_separation", 6)
 	box.add_child(actions)
 	hold_button = Button.new()
 	hold_button.text = "Pause"
@@ -149,6 +151,7 @@ func _ready() -> void:
 	hint.text = "Drag a waiting row onto another to move it, or type a new place in its box and press Enter."
 	hint.add_theme_color_override("font_color", Art.MUTED)
 	hint.add_theme_font_size_override("font_size", 12)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(hint)
 
 	var pager := HBoxContainer.new()

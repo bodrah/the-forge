@@ -101,6 +101,9 @@ class RunBody(BaseModel):
     height: int | None = None
     steps: int | None = None
     cfg: float | None = None
+    # Sampling for this run. None = the saved setting (config.yaml generation).
+    sampler_name: str | None = None
+    scheduler: str | None = None
     persist_settings: bool = True  # write overrides into config.yaml
     # Queue-and-hold: enqueue WITHOUT starting (so Qwen can transmute the next
     # batch's prompts with the GPU free). ▶ Run queue / Resume starts the line.
@@ -422,6 +425,10 @@ class QuickGenBody(BaseModel):
     image_profile: str | None = None
     cfg: float | None = None
     steps: int | None = None
+    # Sampling. The apps send the model family's default (GET /api/sampling)
+    # unless the user picked another. None = the saved setting (config.yaml).
+    sampler_name: str | None = None
+    scheduler: str | None = None
     width: int | None = None
     height: int | None = None
     count: int = 1                     # images to make
@@ -1161,6 +1168,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except Exception:
             _up = False
         return {"forge": True, "comfy": _up}
+
+    @app.get("/api/sampling")
+    def api_sampling():
+        """The sampler and scheduler names ComfyUI knows, and the default pair of
+        each model family (profiles/image/*.py). The apps fill their Sampler and
+        Scheduler boxes from this, and set a family's default when the model changes."""
+        return {"ok": True, **_sampling_lists(), "families": _all_family_sampling()}
 
     @app.get("/api/health")
     def health():
@@ -2290,6 +2304,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
             gen["steps"] = max(1, min(int(body.steps), 150))
         if body.cfg is not None:
             gen["cfg"] = float(body.cfg)
+        for _k in ("sampler_name", "scheduler"):
+            _v = str(getattr(body, _k, None) or "").strip()
+            if _v and re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", _v):
+                gen[_k] = _v
         _i2i = (getattr(body, "init_image", None) or "").strip()
         if _i2i:
             gen["init_image"] = _i2i
@@ -2670,6 +2688,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
             height=body.height,
             steps=body.steps,
             cfg=body.cfg,
+            sampler_name=(body.sampler_name or None),
+            scheduler=(body.scheduler or None),
             extra_lora_names=list(body.lora_names or []),
             batch_name=(body.batch_name or None),
             character_name=(body.character_name if body.character_name is not None
@@ -2703,6 +2723,60 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "count": count, "batch": bid, "jailed": bool(body.jail), "front": rush}
 
     # ── Quick Conjure import over the API ────────────────────────────────
+    # ── Sampling: lists + each family's default pair ─────────────────────
+    _SAMPLERS_FALLBACK = [
+        "euler", "euler_ancestral", "heun", "dpm_2", "dpm_2_ancestral", "lms",
+        "dpm_fast", "dpm_adaptive", "dpmpp_2s_ancestral", "dpmpp_sde", "dpmpp_2m",
+        "dpmpp_2m_sde", "dpmpp_3m_sde", "ddpm", "lcm", "ipndm", "deis",
+        "res_multistep", "er_sde", "uni_pc", "uni_pc_bh2", "ddim",
+    ]
+    _SCHEDULERS_FALLBACK = [
+        "simple", "normal", "karras", "exponential", "sgm_uniform", "ddim_uniform",
+        "beta", "linear_quadratic", "kl_optimal",
+    ]
+    _sampling_cache: dict = {"t": 0.0, "data": None}
+
+    def _sampling_lists() -> dict:
+        """Live lists from ComfyUI's KSampler (custom nodes can add names), kept
+        10 minutes; the built-in lists when ComfyUI does not answer."""
+        if _sampling_cache["data"] and time.time() - _sampling_cache["t"] < 600:
+            return _sampling_cache["data"]
+        data = {"samplers": list(_SAMPLERS_FALLBACK), "schedulers": list(_SCHEDULERS_FALLBACK),
+                "live": False}
+        try:
+            import urllib.request as _ur
+
+            _c = load_config(cfg_holder["path"])
+            url = str(_c["paths"].get("comfy_url", "http://127.0.0.1:8188")).rstrip("/")
+            with _ur.urlopen(url + "/object_info/KSampler", timeout=3) as r:
+                req = json.loads(r.read().decode("utf-8"))["KSampler"]["input"]["required"]
+            samplers = [str(x) for x in req["sampler_name"][0]]
+            schedulers = [str(x) for x in req["scheduler"][0]]
+            if samplers and schedulers:
+                data = {"samplers": samplers, "schedulers": schedulers, "live": True}
+                _sampling_cache.update(t=time.time(), data=data)
+        except Exception:  # noqa: BLE001 - ComfyUI down or old: the built-in lists
+            pass
+        return data
+
+    def _family_sampling(profile: str | None) -> dict:
+        """{"sampler_name", "scheduler"} a model family is made for, or {}."""
+        try:
+            from prompt_factory.profiles import get_image_profile
+
+            d = (get_image_profile(str(profile or "")) or {}).get("defaults") or {}
+        except Exception:  # noqa: BLE001
+            return {}
+        return {k: str(d[k]) for k in ("sampler_name", "scheduler") if d.get(k)}
+
+    def _all_family_sampling() -> dict:
+        out = {}
+        for fam in ("anima", "illustrious", "fluxkrea2", "krea2"):
+            pair = _family_sampling(fam)
+            if pair:
+                out[fam] = pair
+        return out
+
     # POST /api/quickgen/import takes the WHOLE import file (the JSON the
     # forge-prompt-import skill writes: {"defaults": {...}, "jobs": [...]}, or
     # a bare list) and queues every job, one /api/quickgen call each — the
@@ -2722,6 +2796,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         "character": ["character", "character_name", "folder"],
         "width": ["width"], "height": ["height"], "size": ["size", "resolution"],
         "steps": ["steps"], "cfg": ["cfg"],
+        "sampler_name": ["sampler", "sampler_name"],
+        "scheduler": ["scheduler", "schedule"],
         "face_redraw": ["face_redraw", "repaint_faces", "face_repaint"],
         "face_strength": ["face_strength"],
         "face_prompt": ["face_prompt", "face_detail_prompt"],
@@ -2800,6 +2876,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
         for k in ("checkpoint", "character", "face_prompt", "face_model", "box"):
             if k in o:
                 out[k] = _str(o[k])
+        for k in ("sampler_name", "scheduler"):
+            if k in o:
+                out[k] = _str(o[k]).lower()
         for k in ("width", "height", "steps"):
             if k in o:
                 out[k] = _int(o[k])
@@ -2906,6 +2985,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
             cfg_v = m.get("cfg")
             if cfg_v is None and prof:
                 cfg_v = _QGI_CFG.get(prof, 4.0)
+            # No sampler / scheduler in the file: the model family's default.
+            fam_s = _family_sampling(prof) if prof else {}
             body = QuickGenBody(
                 instance=box,
                 balance=False,
@@ -2917,6 +2998,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 image_profile=prof,
                 cfg=cfg_v,
                 steps=m.get("steps"),
+                sampler_name=m.get("sampler_name") or fam_s.get("sampler_name"),
+                scheduler=m.get("scheduler") or fam_s.get("scheduler"),
                 width=m.get("width"),
                 height=m.get("height"),
                 count=int(m.get("count") or 1),

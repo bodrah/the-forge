@@ -380,7 +380,8 @@ def run_round(
     )
     sampler = gen.get("sampler_name") or profile_defaults.get("sampler_name") or "euler_ancestral"
     scheduler = gen.get("scheduler") or profile_defaults.get("scheduler") or "normal"
-    log(f"image_profile={profile_id} model={checkpoint} {width}x{height} steps={steps} cfg={cfg_scale}")
+    log(f"image_profile={profile_id} model={checkpoint} {width}x{height} steps={steps} cfg={cfg_scale} "
+        f"sampler={sampler} scheduler={scheduler}")
 
     limits = cfg.get("ai_limits") or {}
     max_loras = int(limits.get("max_loras", 2))

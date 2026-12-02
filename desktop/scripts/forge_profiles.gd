@@ -43,3 +43,45 @@ static func lora_profile(checkpoint: String, arch_by_name: Dictionary, override_
 	if arch.find("krea") >= 0:
 		return "all"
 	return arch
+
+
+## Sampler and scheduler names (ComfyUI's KSampler). The server sends the live
+## lists (GET /api/sampling); these are used when it cannot.
+const SAMPLERS := [
+	"euler", "euler_ancestral", "heun", "dpm_2", "dpm_2_ancestral", "lms",
+	"dpm_fast", "dpm_adaptive", "dpmpp_2s_ancestral", "dpmpp_sde", "dpmpp_2m",
+	"dpmpp_2m_sde", "dpmpp_3m_sde", "ddpm", "lcm", "ipndm", "deis",
+	"res_multistep", "er_sde", "uni_pc", "uni_pc_bh2", "ddim",
+]
+const SCHEDULERS := [
+	"simple", "normal", "karras", "exponential", "sgm_uniform", "ddim_uniform",
+	"beta", "linear_quadratic", "kl_optimal",
+]
+## The pair each family is made for (the server's profiles/image/*.py defaults).
+const FAMILY_SAMPLING := {
+	"anima": ["euler", "simple"],
+	"illustrious": ["euler_ancestral", "normal"],
+	"fluxkrea2": ["euler", "simple"],
+	"krea2": ["euler", "simple"],
+}
+
+
+static func family_key(profile: String) -> String:
+	var p := profile.to_lower().strip_edges()
+	if p in ["k2", "kroma", "chimera", "krea2"]:
+		return "krea2"
+	if p in ["flux", "krea", "flux_krea", "fluxkrea2"]:
+		return "fluxkrea2"
+	return p
+
+
+## [sampler, scheduler] a family is made for, or [] when the family is unknown.
+## from_server: {"anima": {"sampler_name": .., "scheduler": ..}, ..} (GET /api/sampling).
+static func sampling_for(profile: String, from_server: Dictionary = {}) -> Array:
+	var key := family_key(profile)
+	if key == "":
+		return []
+	var live = from_server.get(key, null)
+	if typeof(live) == TYPE_DICTIONARY and str(live.get("scheduler", "")) != "":
+		return [str(live.get("sampler_name", "euler")), str(live["scheduler"])]
+	return FAMILY_SAMPLING.get(key, []).duplicate()

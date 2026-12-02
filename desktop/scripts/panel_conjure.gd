@@ -45,6 +45,11 @@ var width_spin: SpinBox
 var height_spin: SpinBox
 var steps_spin: SpinBox
 var cfg_spin: SpinBox
+## Sampler and scheduler. A model change sets the family's default pair
+## (GET /api/sampling); the user can pick another for this page.
+var sampler_opt: OptionButton
+var scheduler_opt: OptionButton
+var _family_sampling: Dictionary = {}
 var count_spin: SpinBox
 var seed_edit: LineEdit
 var field_labels: Dictionary = {}
@@ -88,7 +93,7 @@ var _save_text := ""
 func _ready() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # too wide: a side bar, never cut off
 	add_child(scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -129,8 +134,10 @@ func _ready() -> void:
 	refresh.pressed.connect(func(): _reload_lists(true))
 	row1.add_child(refresh)
 
-	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 8)
+	# Wraps onto a new line when space is short (big text size, small window).
+	var row2 := HFlowContainer.new()
+	row2.add_theme_constant_override("h_separation", 8)
+	row2.add_theme_constant_override("v_separation", 6)
 	form.add_child(row2)
 	preset = OptionButton.new()
 	for item in PRESETS:
@@ -143,6 +150,13 @@ func _ready() -> void:
 	steps_spin = _spin(row2, "Steps", "Sampling steps. More steps take longer.", 1, 150, 1, 12)
 	cfg_spin = _spin(row2, "CFG", "How strongly the prompt is followed.", 0, 30, 0.1, 4)
 	cfg_spin.rounded = false
+	sampler_opt = OptionButton.new()
+	sampler_opt.custom_minimum_size = Vector2(160, 0)
+	_labeled(row2, "Sampler", "How each step is taken. A model change picks the one its family is made for.", sampler_opt)
+	scheduler_opt = OptionButton.new()
+	scheduler_opt.custom_minimum_size = Vector2(150, 0)
+	_labeled(row2, "Scheduler", "How the noise steps are spread. A model change picks the one its family is made for (Anima, Flux, Krea 2: simple; Illustrious: normal).", scheduler_opt)
+	_fill_sampling(Profiles.SAMPLERS, Profiles.SCHEDULERS)
 	count_spin = _spin(row2, "Qty", "How many pictures to make.", 1, 32, 1, 1)
 	seed_edit = LineEdit.new()
 	seed_edit.placeholder_text = "seed (blank = random)"
@@ -225,8 +239,10 @@ func _ready() -> void:
 	lora_tag_hint.visible = false
 	form.add_child(lora_tag_hint)
 
-	var flags := HBoxContainer.new()
-	flags.add_theme_constant_override("separation", 16)
+	# Wraps onto a new line when space is short (big text size, small window).
+	var flags := HFlowContainer.new()
+	flags.add_theme_constant_override("h_separation", 16)
+	flags.add_theme_constant_override("v_separation", 6)
 	form.add_child(flags)
 	balance_box = CheckBox.new()
 	balance_box.text = "Let any free box take it"
@@ -235,8 +251,10 @@ func _ready() -> void:
 	jail_box.text = "Park this one in jail"
 	flags.add_child(jail_box)
 
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 8)
+	# Wraps onto a new line when space is short (big text size, small window).
+	var actions := HFlowContainer.new()
+	actions.add_theme_constant_override("h_separation", 8)
+	actions.add_theme_constant_override("v_separation", 6)
 	form.add_child(actions)
 	var go := Button.new()
 	go.text = "Conjure"
@@ -257,8 +275,10 @@ func _ready() -> void:
 	rebalance.pressed.connect(_rebalance)
 	actions.add_child(rebalance)
 
-	var import_row := HBoxContainer.new()
-	import_row.add_theme_constant_override("separation", 8)
+	# Wraps onto a new line when space is short (big text size, small window).
+	var import_row := HFlowContainer.new()
+	import_row.add_theme_constant_override("h_separation", 8)
+	import_row.add_theme_constant_override("v_separation", 6)
 	form.add_child(import_row)
 	var import_label := Label.new()
 	import_label.text = "Import prompts:"
@@ -387,6 +407,8 @@ func _restore_form() -> void:
 	height_spin.value = float(ForgeApi.pref("height", 1216))
 	steps_spin.value = float(ForgeApi.pref("steps", 12))
 	cfg_spin.value = float(ForgeApi.pref("cfg", 4))
+	_select_name(sampler_opt, str(ForgeApi.pref("sampler_name", "")))
+	_select_name(scheduler_opt, str(ForgeApi.pref("scheduler", "")))
 	count_spin.value = float(ForgeApi.pref("count", 1))
 	var raw = ForgeApi.pref("loras_json", "[]")
 	var parsed = JSON.parse_string(str(raw))
@@ -410,6 +432,8 @@ func _save_form() -> void:
 	ForgeApi.set_pref("height", int(height_spin.value))
 	ForgeApi.set_pref("steps", int(steps_spin.value))
 	ForgeApi.set_pref("cfg", cfg_spin.value)
+	ForgeApi.set_pref("sampler_name", _picked_name(sampler_opt))
+	ForgeApi.set_pref("scheduler", _picked_name(scheduler_opt))
 	ForgeApi.set_pref("count", int(count_spin.value))
 	ForgeApi.set_pref("checkpoint", _checkpoint())
 	ForgeApi.set_pref("instance", _instance_id())
@@ -457,7 +481,15 @@ func _reload_lists(fresh := false) -> void:
 			_set_model_busy(false)
 		return
 	_fill_boxes(inst.json if inst.ok else {})
+	await _load_sampling()
+	if gen != _load_gen or not is_inside_tree():
+		if gen == _load_gen:
+			_set_model_busy(false)
+		return
 	await _load_checkpoints(fresh)
+	# First time on this page (nothing saved yet): the model's family pair.
+	if str(ForgeApi.pref("scheduler", "")) == "" and _checkpoint() != "":
+		_apply_family_sampling(Profiles.profile_of(_checkpoint(), arch_by_name))
 	if gen != _load_gen or not is_inside_tree():
 		if gen == _load_gen:
 			_set_model_busy(false)
@@ -586,6 +618,7 @@ func _on_checkpoint() -> void:
 	var profile := Profiles.profile_of(_checkpoint(), arch_by_name)
 	if profile != "":
 		cfg_spin.value = Profiles.cfg_for(profile)
+	_apply_family_sampling(profile)
 	_sync_lora_type()
 	_load_loras()
 
@@ -913,7 +946,7 @@ func _conjure(to_jail: bool, to_front := false) -> void:
 
 
 func _body_from_page(text: String, to_jail: bool) -> Dictionary:
-	var page := ImportFile.page_from_form(_checkpoint(), negative.text.strip_edges(), character_edit.text.strip_edges(), int(width_spin.value), int(height_spin.value), int(steps_spin.value), cfg_spin.value, int(count_spin.value), picked)
+	var page := ImportFile.page_from_form(_checkpoint(), negative.text.strip_edges(), character_edit.text.strip_edges(), int(width_spin.value), int(height_spin.value), int(steps_spin.value), cfg_spin.value, int(count_spin.value), picked, _picked_name(sampler_opt), _picked_name(scheduler_opt))
 	page["positive"] = text
 	var seed_text := seed_edit.text.strip_edges()
 	page["seed"] = null if seed_text == "" or seed_text == "-1" or not seed_text.is_valid_int() else int(seed_text)
@@ -1029,6 +1062,8 @@ func _import_page() -> Dictionary:
 		"height": int(height_spin.value),
 		"steps": int(steps_spin.value),
 		"cfg": cfg_spin.value,
+		"sampler_name": _picked_name(sampler_opt),
+		"scheduler": _picked_name(scheduler_opt),
 		"count": int(count_spin.value),
 		"seed": null if seed_text == "" or seed_text == "-1" or not seed_text.is_valid_int() else int(seed_text),
 		"loras": picked.duplicate(true),
@@ -1353,3 +1388,64 @@ func _load_preview(seq: int) -> void:
 		preview.texture = tex
 		if _idle_art:
 			_idle_art.visible = false
+
+
+# ── Sampler / scheduler ──────────────────────────────────────────────────
+## The live lists and each family's default pair from the server. An older
+## server without the route: the built-in lists stay.
+func _load_sampling() -> void:
+	var res: Dictionary = await ForgeApi.request("GET", "/api/sampling", null, false, 15.0)
+	if not is_inside_tree() or not res.ok:
+		return
+	var fams = res.json.get("families", {})
+	if typeof(fams) == TYPE_DICTIONARY:
+		_family_sampling = fams
+	var samplers = res.json.get("samplers", [])
+	var schedulers = res.json.get("schedulers", [])
+	if typeof(samplers) == TYPE_ARRAY and typeof(schedulers) == TYPE_ARRAY and not samplers.is_empty() and not schedulers.is_empty():
+		_fill_sampling(samplers, schedulers)
+
+
+## Fill both boxes; the names picked now stay picked.
+func _fill_sampling(samplers: Array, schedulers: Array) -> void:
+	var keep_sampler := _picked_name(sampler_opt)
+	var keep_scheduler := _picked_name(scheduler_opt)
+	var was := _filling
+	_filling = true
+	for pair in [[sampler_opt, samplers, keep_sampler], [scheduler_opt, schedulers, keep_scheduler]]:
+		var opt: OptionButton = pair[0]
+		opt.clear()
+		for n in pair[1]:
+			opt.add_item(str(n))
+		if str(pair[2]) != "":
+			_select_name(opt, str(pair[2]))
+	_filling = was
+
+
+## A model change: the pair its family is made for. An unknown family keeps the pick.
+func _apply_family_sampling(profile: String) -> void:
+	var pair := Profiles.sampling_for(profile, _family_sampling)
+	if pair.size() != 2:
+		return
+	_select_name(sampler_opt, str(pair[0]))
+	_select_name(scheduler_opt, str(pair[1]))
+	_save_form()
+
+
+## Select the item with this name. A name the list does not have (a saved one
+## from a custom node) is added, so it is never lost.
+func _select_name(opt: OptionButton, want: String) -> void:
+	if opt == null or want == "":
+		return
+	for i in opt.item_count:
+		if opt.get_item_text(i) == want:
+			opt.select(i)
+			return
+	opt.add_item(want)
+	opt.select(opt.item_count - 1)
+
+
+func _picked_name(opt: OptionButton) -> String:
+	if opt == null or opt.selected < 0:
+		return ""
+	return opt.get_item_text(opt.selected)

@@ -54,6 +54,11 @@ var settings_panel: Control
 
 var _buttons: Dictionary = {}
 var _pages: Dictionary = {}
+# Big text size on a short screen: the pictures step aside (see _fit_short).
+var _nav_mascot: Control
+var _gear_row: Control
+var _header: Control
+var _header_badge: Control
 var _current := "conjure"
 var _notice: Label
 var _notice_until := 0
@@ -149,7 +154,8 @@ func _ready() -> void:
 	nav_box.add_theme_constant_override("separation", 8)
 	pad.add_child(nav_box)
 
-	nav_box.add_child(Art.mascot(Vector2(196, 150)))
+	_nav_mascot = Art.mascot(Vector2(196, 150))
+	nav_box.add_child(_nav_mascot)
 	var title := Art.heading("THE FORGE", 15, 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -184,9 +190,9 @@ func _ready() -> void:
 	_add_nav(nav_list, "ltx", "LTX Anim")
 	_add_nav(nav_list, "t2v", "Text→Video")
 	_add_nav(nav_list, "settings", "Settings")
-	var gear_row := CenterContainer.new()
-	gear_row.add_child(Art.badge(Art.GEAR, 92))
-	nav_box.add_child(gear_row)
+	_gear_row = CenterContainer.new()
+	_gear_row.add_child(Art.badge(Art.GEAR, 92))
+	nav_box.add_child(_gear_row)
 	_host_label = Label.new()
 	_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_host_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -213,6 +219,7 @@ func _ready() -> void:
 	content.add_child(column)
 
 	var header := Control.new()
+	_header = header
 	header.custom_minimum_size = Vector2(0, 176)
 	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.clip_contents = true
@@ -230,6 +237,7 @@ func _ready() -> void:
 		hero.offset_right = 0.0
 	header.resized.connect(place_hero)
 	place_hero.call()
+	resized.connect(_fit_short)
 	var header_pad := MarginContainer.new()
 	header_pad.set_anchors_preset(Control.PRESET_FULL_RECT)
 	header_pad.add_theme_constant_override("margin_left", 20)
@@ -242,7 +250,8 @@ func _ready() -> void:
 	header_row.add_theme_constant_override("separation", 14)
 	header_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	header_pad.add_child(header_row)
-	header_row.add_child(Art.badge(Art.SIGIL, 96))
+	_header_badge = Art.badge(Art.SIGIL, 96)
+	header_row.add_child(_header_badge)
 	var titles := VBoxContainer.new()
 	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	titles.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1271,3 +1280,18 @@ func _note_pictures(payload: Dictionary) -> void:
 	for row in fresh:
 		if gallery_panel and gallery_panel.has_method("note_finished_picture"):
 			gallery_panel.note_finished_picture(row, show_now)
+
+
+## A short screen (big text size, or a small window): hide the big pictures of
+## the side menu and the page header, so the menu and the page get the room.
+## Nothing else changes; a normal screen keeps the normal look.
+func _fit_short() -> void:
+	var short := size.y > 0.0 and size.y < 760.0
+	if _nav_mascot:
+		_nav_mascot.visible = not short
+	if _gear_row:
+		_gear_row.visible = not short
+	if _header_badge:
+		_header_badge.visible = not short
+	if _header:
+		_header.custom_minimum_size.y = 100.0 if short else 176.0

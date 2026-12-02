@@ -20,6 +20,8 @@ COMMON: list[Rule] = [
     ("*", r"^/api/auth/(me|logout|password)$"),
     # two yes/no answers: is The Forge up, does its ComfyUI answer (app loading screen)
     ("GET", r"^/api/ready$"),
+    # sampler / scheduler lists and each model family's default pair
+    ("GET", r"^/api/sampling$"),
     ("GET", r"^/static/"),
     # Shared tab. Each route re-checks the grant itself.
     ("*", r"^/api/shared/"),

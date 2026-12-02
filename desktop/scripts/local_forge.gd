@@ -114,6 +114,27 @@ static func stop_on_close(url: String) -> bool:
 		"-WindowStyle", "Hidden", "-File", stop]) > 0
 
 
+## The installed Forge's "update without the server" script, or "".
+static func update_script() -> String:
+	var start := start_script()
+	if start == "":
+		return ""
+	var name := "Update-TheForge.ps1" if OS.get_name() == "Windows" else "update-the-forge.sh"
+	var p := start.get_base_dir().path_join(name)
+	return p if FileAccess.file_exists(p) else ""
+
+
+## Run the update script hidden. Returns its pid (wait with OS.is_process_running), or -1.
+static func run_update() -> int:
+	var script := update_script()
+	if script == "" or OS.get_environment("FORGE_DESK_SELFTEST") != "":
+		return -1
+	if OS.get_name() == "Windows":
+		return OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass",
+			"-WindowStyle", "Hidden", "-File", script])
+	return OS.create_process("bash", [script])
+
+
 ## Start ComfyUI + The Forge (no browser: the app is the window). Returns the pid, or -1.
 static func start(script: String) -> int:
 	if OS.get_name() == "Windows":

@@ -17,7 +17,7 @@ $comfyUrl = if ($cfg -and $cfg.comfy_url) { $cfg.comfy_url } else { 'http://127.
 $forgeUrl = if ($cfg -and $cfg.forge_url) { $cfg.forge_url } else { 'http://127.0.0.1:7860' }
 $py = Join-Path $server '.venv\Scripts\python.exe'
 # Hidden programs write their output to log files. Make Python (the server and
-# ComfyUI) write them as UTF-8: the old Windows code page has no signs like "→",
+# ComfyUI) write them as UTF-8: the old Windows code page has no arrow signs,
 # and one such sign in a print stopped the whole server.
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8:replace'

@@ -22,6 +22,10 @@ var _splash: Control
 var _splash_bar: ProgressBar
 var _splash_label: Label
 var _splash_skip: Button
+## Loading screen: get the newest version from GitHub when the server does not
+## start (the in-app Update needs a running server; this does not).
+var _splash_update: Button
+var _update_note := ""
 var _ready_skipped := false
 var _section_box: VBoxContainer
 var _section_labels: Dictionary = {}
@@ -58,6 +62,8 @@ func _ready() -> void:
 		if err == "":
 			err = preload("res://scripts/local_forge.gd").self_test()
 		if err == "":
+			err = preload("res://scripts/ui_display.gd").self_test()
+		if err == "":
 			var rt := ready_text(true, false, 40)
 			if rt.find("✓ The Forge server") < 0 or rt.find("… ComfyUI") < 0 or rt.find("few minutes") < 0:
 				err = "loading screen text: " + rt
@@ -86,6 +92,8 @@ func _ready() -> void:
 		get_tree().quit(0)
 		return
 	theme = preload("res://scripts/ui_theme.gd").make()
+	# Saved text size and font (Settings ▸ Text & display). Default: unchanged.
+	preload("res://scripts/ui_display.gd").apply(get_window(), theme)
 	get_tree().set_auto_accept_quit(false)
 	get_tree().root.close_requested.connect(_begin_close)
 	_show_splash("Starting…")
@@ -93,6 +101,12 @@ func _ready() -> void:
 	preload("res://scripts/local_forge.gd").launch_check(ForgeApi.base_url)
 	ForgeApi.auth_lost.connect(_on_auth_lost)
 	_boot()
+
+
+## Ctrl and + / - / 0 change the text size anywhere (also on the login and loading screens).
+func _input(event: InputEvent) -> void:
+	if preload("res://scripts/ui_display.gd").handle_key(get_tree(), event):
+		get_viewport().set_input_as_handled()
 
 
 func _set_window_title() -> void:
@@ -222,6 +236,12 @@ func _show_splash(text: String) -> void:
 		_splash_skip.visible = false
 		_splash_skip.pressed.connect(func(): _ready_skipped = true)
 		box.add_child(_splash_skip)
+		_splash_update = Button.new()
+		_splash_update.text = "Update The Forge and try again"
+		_splash_update.tooltip_text = "Gets the newest version from GitHub (a fix may be there), then starts The Forge again."
+		_splash_update.visible = false
+		_splash_update.pressed.connect(_update_and_retry)
+		box.add_child(_splash_update)
 		_section_box = VBoxContainer.new()
 		_section_box.add_theme_constant_override("separation", 8)
 		_section_box.visible = false
@@ -361,13 +381,20 @@ func _wait_until_ready() -> void:
 		# show the end of the log of the part that is missing.
 		var tail := ""
 		if local and secs >= 60:
-			tail =LocalForge.log_tail(5, ["comfyui.err.log", "comfyui.log"] if forge_ok else ["forge.err.log", "forge.log"])
+			tail = LocalForge.log_tail(5, ["comfyui.err.log", "comfyui.log"] if forge_ok else ["forge.err.log", "forge.log"])
 		_show_splash(ready_text(forge_ok, comfy_ok, secs, tail))
+		if _update_note != "":
+			_show_splash(ready_text(forge_ok, comfy_ok, secs) + "\n\n" + _update_note)
 		if _splash_skip:
 			_splash_skip.visible = secs >= 180
+		if _splash_update:
+			_splash_update.visible = local and secs >= 60 and LocalForge.update_script() != ""
 		await get_tree().create_timer(2.0).timeout
 	if _splash_skip:
 		_splash_skip.visible = false
+	if _splash_update:
+		_splash_update.visible = false
+	_update_note = ""
 
 
 static func ready_text(forge_ok: bool, comfy_ok: bool, secs: int, tail := "") -> String:
@@ -580,7 +607,7 @@ func _exercise_ui(desk) -> String:
 		return "disabled box was shown (%d)" % desk.conjure.boxes.item_count
 	if str(desk.conjure.boxes.get_item_metadata(desk.conjure.boxes.selected)) != "gpu-a":
 		return "selected box metadata wrong"
-	for cap in ["Size", "Width", "Height", "Steps", "CFG", "Qty", "Seed"]:
+	for cap in ["Size", "Width", "Height", "Steps", "CFG", "Sampler", "Scheduler", "Qty", "Seed"]:
 		if not desk.conjure.field_labels.has(cap):
 			return "missing %s label" % cap
 		var cap_label: Label = desk.conjure.field_labels[cap]
@@ -595,8 +622,19 @@ func _exercise_ui(desk) -> String:
 		return "steps label order"
 	if size_row.get_child(4).get_child(0) != desk.conjure.field_labels["CFG"]:
 		return "cfg label order"
-	if size_row.get_child(5).get_child(0) != desk.conjure.field_labels["Qty"]:
+	if size_row.get_child(5).get_child(0) != desk.conjure.field_labels["Sampler"]:
+		return "sampler label order"
+	if size_row.get_child(6).get_child(0) != desk.conjure.field_labels["Scheduler"]:
+		return "scheduler label order"
+	if size_row.get_child(7).get_child(0) != desk.conjure.field_labels["Qty"]:
 		return "qty label order"
+	# A model change picks the family's sampler and scheduler.
+	desk.conjure._apply_family_sampling("illustrious")
+	if desk.conjure._picked_name(desk.conjure.scheduler_opt) != "normal" or desk.conjure._picked_name(desk.conjure.sampler_opt) != "euler_ancestral":
+		return "illustrious did not get euler_ancestral + normal"
+	desk.conjure._apply_family_sampling("anima")
+	if desk.conjure._picked_name(desk.conjure.scheduler_opt) != "simple" or desk.conjure._picked_name(desk.conjure.sampler_opt) != "euler":
+		return "anima did not get euler + simple"
 	desk.gallery_panel.reset_filters(false)
 	desk.gallery_panel._all = [
 		{"rel_path": "Amber/x.png", "filename": "x.png", "display_name": "x", "v": "1"},
@@ -1360,3 +1398,27 @@ func _exercise_async() -> String:
 	if typeof(small[1]) != TYPE_DICTIONARY or int(small[1]["a"]) != 1:
 		return "small answer did not parse"
 	return ""
+
+
+## "Update The Forge and try again": run the update script hidden, wait for it,
+## show how it went, then run the start script again. The loading screen keeps
+## waiting as before.
+func _update_and_retry() -> void:
+	const LocalForge = preload("res://scripts/local_forge.gd")
+	_splash_update.disabled = true
+	_update_note = "Updating The Forge from GitHub…"
+	var pid := LocalForge.run_update()
+	if pid < 0:
+		_update_note = "The update could not start. Run the install command once."
+		_splash_update.disabled = false
+		return
+	while is_inside_tree() and OS.is_process_running(pid):
+		await get_tree().create_timer(1.0).timeout
+	if not is_inside_tree():
+		return
+	var tail := LocalForge.log_tail(3, ["update.log"])
+	_update_note = "Update finished. Starting The Forge again…" + ("\n" + tail if tail != "" else "")
+	var script := LocalForge.start_script()
+	if script != "":
+		LocalForge.start(script)
+	_splash_update.disabled = false

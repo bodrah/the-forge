@@ -8957,6 +8957,12 @@ let _qgLoras = loadLoraPicks("pf_qg_loras"); // [{name, weight}]
 async function loadQuickGen() {
   // checkpoint list + friendly names + res presets (reuse The Mountain data)
   const showAll = $("#qgCkptShowAll") && $("#qgCkptShowAll").checked;
+  qgLoadSampling().then(() => {
+    let set = null;
+    try { set = localStorage.getItem("pf_qg_sampling_set"); } catch (_) {}
+    const ck = $("#qgCkpt") && $("#qgCkpt").value;
+    if (set !== "1" && ck) qgApplyFamilySampling((window.__archByName || {})[ck] || inferProfileFromModel(ck));
+  });
   try {
     const data = await apiCached("/api/generation?filter=all" + instQS("quickgen"), () => loadQuickGen(), true);
     const friendly = data.friendly_names || {};
@@ -9401,12 +9407,92 @@ if ($("#qgCkpt"))
   $("#qgCkpt").onchange = () => {
     // Same CFG rule as the Generate tab: Krea 2 wants 1, the rest 4.
     const ck = $("#qgCkpt").value;
-    applyCfgForProfile(
-      (window.__archByName || {})[ck] || inferProfileFromModel(ck) || currentImageProfile(),
-      "#qgCfg"
-    );
+    const prof = (window.__archByName || {})[ck] || inferProfileFromModel(ck) || currentImageProfile();
+    applyCfgForProfile(prof, "#qgCfg");
+    qgApplyFamilySampling(prof);
     loadQgLoras();
   };
+
+/* ── Sampler / scheduler (Quick Conjure) ──────────────────────────────────
+ * A model change picks the pair its family is made for (GET /api/sampling,
+ * from the server's model profiles); the user can pick another. */
+const _QG_SAMPLING_FALLBACK = {
+  samplers: ["euler", "euler_ancestral", "heun", "dpm_2", "dpm_2_ancestral", "lms", "dpm_fast",
+    "dpm_adaptive", "dpmpp_2s_ancestral", "dpmpp_sde", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde",
+    "ddpm", "lcm", "ipndm", "deis", "res_multistep", "er_sde", "uni_pc", "uni_pc_bh2", "ddim"],
+  schedulers: ["simple", "normal", "karras", "exponential", "sgm_uniform", "ddim_uniform", "beta",
+    "linear_quadratic", "kl_optimal"],
+  families: {
+    anima: { sampler_name: "euler", scheduler: "simple" },
+    illustrious: { sampler_name: "euler_ancestral", scheduler: "normal" },
+    fluxkrea2: { sampler_name: "euler", scheduler: "simple" },
+    krea2: { sampler_name: "euler", scheduler: "simple" },
+  },
+};
+window.__qgSampling = window.__qgSampling || _QG_SAMPLING_FALLBACK;
+function qgFamilyKey(p) {
+  p = String(p || "").toLowerCase().trim();
+  if (["k2", "kroma", "chimera", "krea2"].includes(p)) return "krea2";
+  if (["flux", "krea", "flux_krea", "fluxkrea2"].includes(p)) return "fluxkrea2";
+  return p;
+}
+/** {sampler_name, scheduler} a model family is made for, or null. */
+function qgSamplingFor(profile) {
+  const f = ((window.__qgSampling || {}).families || {})[qgFamilyKey(profile)];
+  return f && f.scheduler ? f : null;
+}
+/** Select a name; one the list does not have (a custom node's) is added, never lost. */
+function qgSetOption(sel, want) {
+  if (!sel || !want) return;
+  if (![...sel.options].some((o) => o.value === want)) {
+    const o = document.createElement("option");
+    o.value = o.textContent = want;
+    sel.appendChild(o);
+  }
+  sel.value = want;
+}
+function qgFillSampling() {
+  const s = window.__qgSampling || _QG_SAMPLING_FALLBACK;
+  [["#qgSampler", s.samplers], ["#qgScheduler", s.schedulers]].forEach(([id, names]) => {
+    const sel = $(id);
+    if (!sel) return;
+    const keep = sel.value;
+    sel.innerHTML = "";
+    (names || []).forEach((n) => {
+      const o = document.createElement("option");
+      o.value = o.textContent = n;
+      sel.appendChild(o);
+    });
+    if (keep) qgSetOption(sel, keep);
+  });
+}
+async function qgLoadSampling() {
+  try {
+    const d = await api("/api/sampling");
+    if (d && Array.isArray(d.samplers) && Array.isArray(d.schedulers) && d.samplers.length && d.schedulers.length) {
+      window.__qgSampling = { samplers: d.samplers, schedulers: d.schedulers,
+        families: d.families || _QG_SAMPLING_FALLBACK.families };
+    }
+  } catch (_) { /* older server: the built-in lists stay */ }
+  qgFillSampling();
+}
+/** A model change: its family's pair. An unknown family keeps the pick. */
+function qgApplyFamilySampling(profile) {
+  const f = qgSamplingFor(profile);
+  if (!f) return;
+  qgSetOption($("#qgSampler"), f.sampler_name);
+  qgSetOption($("#qgScheduler"), f.scheduler);
+  try { localStorage.setItem("pf_qg_sampling_set", "1"); } catch (_) {}
+  ["#qgSampler", "#qgScheduler"].forEach((id) => {
+    const el = $(id);
+    if (el) el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+qgFillSampling();
+["#qgSampler", "#qgScheduler"].forEach((id) => {
+  const el = $(id);
+  if (el) el.addEventListener("change", () => { try { localStorage.setItem("pf_qg_sampling_set", "1"); } catch (_) {} });
+});
 if ($("#qgCkptRefresh"))
   $("#qgCkptRefresh").onclick = () => { clearInstListCache(); loadQuickGen(); };
 if ($("#qgCkptShowAll")) $("#qgCkptShowAll").onchange = loadQuickGen;
@@ -9465,6 +9551,8 @@ async function qgConjure(rush) {
       checkpoint: $("#qgCkpt") ? $("#qgCkpt").value : null,
       image_profile: (window.__archByName || {})[$("#qgCkpt") && $("#qgCkpt").value] || null,
       cfg: parseFloat($("#qgCfg").value) || null,
+      sampler_name: ($("#qgSampler") && $("#qgSampler").value) || null,
+      scheduler: ($("#qgScheduler") && $("#qgScheduler").value) || null,
       steps: parseInt($("#qgSteps").value, 10) || null,
       width: parseInt($("#qgWidth").value, 10) || null,
       height: parseInt($("#qgHeight").value, 10) || null,
@@ -9534,6 +9622,8 @@ const QG_ALIASES = {
   character: ["character", "character_name", "folder"],
   width: ["width"], height: ["height"], size: ["size", "resolution"],
   steps: ["steps"], cfg: ["cfg"],
+  sampler_name: ["sampler", "sampler_name"],
+  scheduler: ["scheduler", "schedule"],
   face_redraw: ["face_redraw", "repaint_faces", "face_repaint"],
   face_strength: ["face_strength"],
   face_prompt: ["face_prompt", "face_detail_prompt"],
@@ -9606,6 +9696,8 @@ function qgNormalize(raw) {
   }
   if (o.steps !== undefined) out.steps = int(o.steps);
   if (o.cfg !== undefined) out.cfg = flt(o.cfg);
+  if (o.sampler_name !== undefined) out.sampler_name = str(o.sampler_name).toLowerCase();
+  if (o.scheduler !== undefined) out.scheduler = str(o.scheduler).toLowerCase();
   if (o.face_redraw !== undefined) out.face_redraw = /^(1|true|yes|y|on)$/i.test(String(o.face_redraw).trim());
   if (o.face_strength !== undefined) out.face_strength = flt(o.face_strength);
   if (o.face_prompt !== undefined) out.face_prompt = str(o.face_prompt);
@@ -9953,6 +10045,9 @@ if ($("#btnQgImportGo")) {
         image_profile: prof,
         // a different model gets that family's usual CFG unless the file says otherwise (Krea 2 wants 1, the rest 4)
         cfg: it.cfg != null ? it.cfg : (otherModel && prof ? cfgForProfile(prof) : (parseFloat($("#qgCfg").value) || null)),
+        // the prompt's own sampler / scheduler, else (another model) that family's pair, else the page's
+        sampler_name: it.sampler_name || (otherModel && qgSamplingFor(prof) ? qgSamplingFor(prof).sampler_name : (($("#qgSampler") || {}).value || null)),
+        scheduler: it.scheduler || (otherModel && qgSamplingFor(prof) ? qgSamplingFor(prof).scheduler : (($("#qgScheduler") || {}).value || null)),
         steps: it.steps != null ? it.steps : (parseInt($("#qgSteps").value, 10) || null),
         width: it.width != null ? it.width : (parseInt($("#qgWidth").value, 10) || null),
         height: it.height != null ? it.height : (parseInt($("#qgHeight").value, 10) || null),
@@ -10529,7 +10624,8 @@ function _qgDefaultBox() {
 function _qgPromptKey(view) { return "pf_qg_prompts_" + (view || "all"); }
 const QG_VIEW_FIELDS = [
   ["qgPositive", "value"], ["qgNegative", "value"], ["qgResPreset", "value"], ["qgWidth", "value"],
-  ["qgHeight", "value"], ["qgSteps", "value"], ["qgCfg", "value"], ["qgSeed", "value"], ["qgCount", "value"],
+  ["qgHeight", "value"], ["qgSteps", "value"], ["qgCfg", "value"], ["qgSampler", "value"], ["qgScheduler", "value"],
+  ["qgSeed", "value"], ["qgCount", "value"],
   ["qgFaceRedraw", "checked"], ["qgFaceStrength", "value"], ["qgFacePrompt", "value"], ["qgFaceModel", "value"],
   ["qgCharacter", "value"], ["qgLoraType", "value"], ["qgCkptShowAll", "checked"],
 ];
@@ -12963,6 +13059,8 @@ const _PERSIST_FIELDS = [
   ["qgHeight", "value"],
   ["qgSteps", "value"],
   ["qgCfg", "value"],
+  ["qgSampler", "value"],
+  ["qgScheduler", "value"],
   ["qgSeed", "value"],
   ["qgCount", "value"],
   ["qgFaceRedraw", "checked"],

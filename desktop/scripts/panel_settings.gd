@@ -6,6 +6,7 @@ extends Control
 const Art = preload("res://scripts/forge_art.gd")
 
 const PANES := [
+	["display", "Text & display", false],
 	["keyring", "The Keyring", false],
 	["outposts", "The Outposts", false],
 	["grimoire", "The Grimoire", false],
@@ -18,6 +19,7 @@ const PANES := [
 	["decrees", "Decrees", false],
 ]
 const EngineRoom = preload("res://scripts/vault_engine.gd")
+const DisplayPane = preload("res://scripts/vault_display.gd")
 
 var desk: Control
 var _rail: Dictionary = {}
@@ -422,6 +424,8 @@ func _show_pane(id: String) -> void:
 			_load_decrees(token)
 		"engines":
 			_load_engines(token)
+		"display":
+			_load_display(token)
 		_:
 			_load_keyring(token)
 	_lu_busy()
@@ -4713,6 +4717,10 @@ func _change_location(target: Dictionary) -> void:
 # ── Decrees ──────────────────────────────────────────────────────────
 
 ## Forge API keys, Qwen start/stop/unload, preflight, resources (vault_engine.gd).
+func _load_display(_token: int) -> void:
+	_body.add_child(DisplayPane.new())
+
+
 func _load_engines(_token: int) -> void:
 	var room := EngineRoom.new()
 	room.desk = desk
