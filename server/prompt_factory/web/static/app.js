@@ -12350,7 +12350,7 @@ async function loadDownloadKeys() {
     if (civ) {
       civ.placeholder = k.civitai_set
         ? `saved ${k.civitai_hint} (${k.civitai_source}) — enter to replace`
-        : "NO KEY — paste your CivitAI key (civitai.com/user/account)";
+        : "NO KEY — paste your CivitAI key (civitai.com/user/account/security)";
       civ.title = k.civitai_set
         ? `CivitAI key saved (${k.civitai_source})`
         : "No CivitAI key sealed — downloads from CivitAI will fail";
