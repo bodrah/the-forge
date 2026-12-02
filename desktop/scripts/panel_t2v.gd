@@ -302,3 +302,12 @@ func _show_result(r: Dictionary) -> void:
 	result_row.add_child(l)
 	var src := str(r.get("src", ""))
 	result_row.add_child(_button("▶ Play", func(): desk.play_video(src, "t2v_%s.mp4" % str(src.hash()))))
+
+
+## Optional features: Transmute needs the AI writer.
+func apply_features() -> void:
+	var w := preload("res://scripts/feature_gate.gd").on("writer")
+	if transmute_btn:
+		transmute_btn.visible = w
+	if undo_btn and not w:
+		undo_btn.visible = false

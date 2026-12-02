@@ -64,6 +64,8 @@ func _ready() -> void:
 		if err == "":
 			err = preload("res://scripts/ui_display.gd").self_test()
 		if err == "":
+			err = preload("res://scripts/feature_gate.gd").self_test()
+		if err == "":
 			var rt := ready_text(true, false, 40)
 			if rt.find("✓ The Forge server") < 0 or rt.find("… ComfyUI") < 0 or rt.find("few minutes") < 0:
 				err = "loading screen text: " + rt
@@ -635,6 +637,30 @@ func _exercise_ui(desk) -> String:
 	desk.conjure._apply_family_sampling("anima")
 	if desk.conjure._picked_name(desk.conjure.scheduler_opt) != "simple" or desk.conjure._picked_name(desk.conjure.sampler_opt) != "euler":
 		return "anima did not get euler + simple"
+	# Optional features: what is not installed is hidden, and comes back when it is.
+	var gate = preload("res://scripts/feature_gate.gd")
+	gate.known = true
+	gate.installed = {"writer": false, "video": false, "upscale": false, "edit": true, "faces": false}
+	desk.apply_features()
+	if desk._buttons["vision"].visible or desk._buttons["ltx"].visible or not desk._buttons["conjure"].visible:
+		return "features: tabs not hidden/shown right"
+	if not desk._buttons["grow"].visible or desk.conjure.transmute_btn.visible:
+		return "features: grow tab or Transmute wrong"
+	if desk.grow_panel._sec_videos.visible or not desk.grow_panel._sec_mix.visible:
+		return "features: Monster Lab sections wrong"
+	gate.known = false
+	desk.apply_features()
+	if not desk._buttons["vision"].visible or not desk.conjure.transmute_btn.visible:
+		return "features: not shown again when unknown"
+	var fp = preload("res://scripts/vault_features.gd").new()
+	desk.add_child(fp)
+	fp.paint({"vram_gb": 8, "comfy_ours": true, "features": [
+		{"id": "writer", "title": "AI writer", "about": "x", "installed": false, "missing": ["AI model file"], "download_gb": 5.3, "warn": "", "can_install": true, "why_not": "", "job": {"state": "running", "percent": 40, "step": "Downloading… 2.1 of 5.3 GB"}},
+		{"id": "video", "title": "Video", "about": "y", "installed": false, "missing": [], "download_gb": 0, "warn": "", "can_install": false, "why_not": "Not installable from here yet.", "job": null}]})
+	if not fp._rows["writer"]["bar"].visible or fp._rows["writer"]["install"].disabled == false or fp._rows["video"]["install"].visible:
+		return "features page: rows wrong"
+	fp._timer.stop()
+	fp.queue_free()
 	desk.gallery_panel.reset_filters(false)
 	desk.gallery_panel._all = [
 		{"rel_path": "Amber/x.png", "filename": "x.png", "display_name": "x", "v": "1"},

@@ -255,3 +255,15 @@ def stop_server(cfg: dict | None = None) -> dict[str, Any]:
         "port": port,
         "port_free": gone,
     }
+
+
+def ensure_up(cfg: dict) -> bool:
+    """Start the local llama-server when a feature needs the AI and it is not
+    running (Transmute, Storyboard). It is stopped again to free the graphics
+    memory by the usual stop paths. An AI run another way (Ollama) is left alone."""
+    if is_alive(cfg, timeout=1.0):
+        return True
+    llm = llm_config(cfg)
+    if str(llm.get("provider") or "llama_server") != "llama_server" or resolve_llama_server_exe(cfg) is None:
+        return False
+    return bool(start_server(cfg).get("ok"))

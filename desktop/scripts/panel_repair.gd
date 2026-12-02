@@ -18,6 +18,10 @@ const SECTION := "repair"
 const KINDS := ["bbox", "segm"]
 
 var desk: Control
+# Sections hidden when their feature is not installed (apply_features).
+var _sec_edit: Control
+var _sec_faces: Control
+var _sec_upscale: Control
 var picks: Array = []           # [{path, rel_path, name, run_id}]
 var source := 0                 # index in picks: the picture detailers / upscale use
 var detectors: Dictionary = {}  # {bbox: [{name}], segm: [{name}]}
@@ -152,6 +156,7 @@ func _ready() -> void:
 
 	# ── 1. Edit ──
 	var edit := _section(form, "✏️ Edit — say what to change")
+	_sec_edit = edit
 	edit_ready = Label.new()
 	edit_ready.add_theme_color_override("font_color", Art.DANGER)
 	edit_ready.visible = false
@@ -214,6 +219,7 @@ func _ready() -> void:
 
 	# ── 2. Face and part repair ──
 	var det := _section(form, "🩹 Face and part repair")
+	_sec_faces = det
 	det.add_child(_hint("Max 2 detailers. Results go to temp until you Accept. Accept saves to detailed/ and REPLACES the original when the source was already a detailed still. Reject deletes the temp only."))
 	var slots := HBoxContainer.new()
 	slots.add_theme_constant_override("separation", 18)
@@ -301,6 +307,7 @@ func _ready() -> void:
 
 	# ── 3. Upscale ──
 	var up := _section(form, "🔍 Upscale")
+	_sec_upscale = up
 	up.add_child(_hint("Make the source picture bigger. It is saved to the run's detailed/ folder. When the line is busy, it waits until the line is idle."))
 	var up_row := HBoxContainer.new()
 	up_row.add_theme_constant_override("separation", 8)
@@ -1299,3 +1306,13 @@ func _view(path: String, title: String, actions: Array) -> void:
 	var t := Thumbs.decode_texture(res.bytes)
 	if t != null:
 		_viewer_pic.texture = t
+
+
+## Optional features: edit, face repair and upscale each need their own feature.
+func apply_features() -> void:
+	var gate = preload("res://scripts/feature_gate.gd")
+	for pair in [[_sec_edit, "edit"], [_sec_faces, "faces"], [_sec_upscale, "upscale"]]:
+		if pair[0]:
+			var sec: Control = pair[0]
+			var outer: Control = sec.get_parent() if sec.get_parent() is PanelContainer else sec
+			outer.visible = gate.on(str(pair[1]))

@@ -3366,6 +3366,7 @@ function showVaultPane(key) {
   if (key === "grimoire" && typeof dlLoadBoxes === "function") dlLoadBoxes();
   if (key === "spawning" && typeof loadRecycle === "function") loadRecycle();
   if (key === "prompts" && typeof loadWordForge === "function") loadWordForge(false);
+  if (key === "features" && typeof loadFeatures === "function") loadFeatures(true);
 }
 
 (() => {
@@ -15848,3 +15849,154 @@ if ($("#btnFkMake")) {
   };
   $("#btnFkHide").onclick = () => { $("#fkNewKey").value = ""; $("#fkNew").style.display = "none"; };
 }
+
+/* ── Optional features (The Vault > Features) ──────────────────────────────
+ * The AI writer, upscaler, face finder, picture editing and video each need
+ * parts that a new install does not have. What is not installed is hidden
+ * (its tab, its sections, its buttons); the owner installs it in The Vault >
+ * Features, which really downloads the files and adds the ComfyUI nodes. */
+const FEATURE_TABS = {
+  vision: ["writer"], storyboard: ["writer"], ltx: ["video"], t2v: ["video"],
+  grow: ["upscale", "edit"], detail: ["faces", "edit", "upscale"],
+};
+let _featInstalled = null;
+let _featTimer = null;
+
+function _featureEls(f) {
+  const q = (sel) => document.querySelector(sel);
+  const near = (sel, up) => { const e = q(sel); return e ? e.closest(up) : null; };
+  if (f === "writer") return [q("#btnQgTransmute"), q("#btnQgTransmuteUndo"), q("#btnEvolveAll"),
+    q("#btnT2vTransmute"), q("#btnT2vTransmuteUndo"),
+    q("#llmDot"), q("#llmLabel"), q("#btnLlmStart"), q("#btnLlmStop")];
+  if (f === "edit") return [q("#editBox"), q("#mixPanel")];
+  if (f === "faces") return [q("#tab-detail .detailers"), q("#rbSettings"), q("#btnDetect"),
+    q("#btnDetailRun"), q("#btnDetailDry")];
+  if (f === "upscale") {
+    const grid = q("#growGrid");
+    return [near("#btnDetailUpscale", ".btn-pair"), q("#tab-grow .grow-hero"), near("#growMode", ".row"),
+      q("#picUpPanel"), grid, grid ? grid.previousElementSibling : null];
+  }
+  return [];
+}
+
+function applyFeatures(installed) {
+  _featInstalled = installed || {};
+  if (!document.getElementById("featureOffCss")) {
+    const st = document.createElement("style");
+    st.id = "featureOffCss";
+    st.textContent = ".feature-off{display:none !important}";
+    document.head.appendChild(st);
+  }
+  const on = (f) => _featInstalled[f] !== false;
+  ["writer", "video", "edit", "faces", "upscale"].forEach((f) =>
+    _featureEls(f).forEach((el) => { if (el) el.classList.toggle("feature-off", !on(f)); }));
+  Object.entries(FEATURE_TABS).forEach(([tab, need]) => {
+    const btn = document.querySelector(`.tabs button[data-tab="${tab}"]`);
+    if (!btn) return;
+    const show = need.some(on);
+    btn.classList.toggle("feature-off", !show);
+    if (!show && btn.classList.contains("active")) switchToTab("quickgen");
+  });
+}
+
+async function loadFeatures(fresh) {
+  let d = null;
+  try { d = await api("/api/features" + (fresh ? "?fresh=1" : "")); } catch (_) { return null; }
+  if (!d) return null;
+  if (d.installed) applyFeatures(d.installed);
+  if (Array.isArray(d.features)) renderFeaturesPane(d);     // owner only
+  return d;
+}
+
+function _ensureFeaturesPane() {
+  if (document.getElementById("vault-features")) return document.getElementById("vault-features");
+  const rail = document.getElementById("vaultRail");
+  const panes = document.querySelector(".vault-panes");
+  if (!rail || !panes) return null;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "vault-rail-btn";
+  b.dataset.vault = "features";
+  const n = document.createElement("span"); n.className = "vault-rail-name"; n.textContent = "Features";
+  const sub = document.createElement("span"); sub.className = "vault-rail-sub"; sub.textContent = "AI writer, upscaler, editing…";
+  b.append(n, sub);
+  rail.insertBefore(b, rail.firstChild);
+  const p = document.createElement("div");
+  p.className = "vault-pane";
+  p.id = "vault-features";
+  panes.appendChild(p);
+  return p;
+}
+
+function renderFeaturesPane(d) {
+  const pane = _ensureFeaturesPane();
+  if (!pane) return;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  pane.innerHTML = "";
+  const head = el("div", "scene-box vault-box");
+  head.append(el("h3", "vault-h", "Features"),
+    el("p", "hint", "The Forge hides a feature until its parts are installed. Install one here: its files are downloaded into ComfyUI's models folder, and its ComfyUI nodes are added. Big downloads take a while; you can keep working meanwhile."),
+    el("p", "hint", "Graphics card memory: " + (d.vram_gb > 0 ? d.vram_gb + " GB." : "unknown.")
+      + (d.comfy_ours === false ? " This ComfyUI was not installed by The Forge: new ComfyUI nodes must be added with ComfyUI-Manager." : "")));
+  pane.appendChild(head);
+  let running = false;
+  (d.features || []).forEach((f) => {
+    const box = el("div", "scene-box vault-box");
+    box.append(el("h3", "vault-h", f.title || f.id), el("p", "hint", f.about || ""));
+    const job = f.job || null;
+    const state = job ? job.state : "";
+    if (state === "running") running = true;
+    if (f.installed) {
+      const ok = el("p", "", "✓ Installed");
+      ok.style.color = "var(--ok, #9ae62b)";
+      box.appendChild(ok);
+    } else {
+      const miss = (f.missing || []).length ? " Missing: " + f.missing.join(", ") + "." : "";
+      const gb = f.download_gb > 0.05 ? ` Download: about ${f.download_gb.toFixed(1)} GB.` : "";
+      box.appendChild(el("p", "", "Not installed." + miss + gb));
+      if (f.warn) { const w = el("p", "hint", f.warn); w.style.color = "#f0b429"; box.appendChild(w); }
+      if (!f.can_install) {
+        box.appendChild(el("p", "hint", f.why_not || ""));
+      } else {
+        const btn = el("button", "primary", state === "error" ? "Try again" : "Install");
+        btn.type = "button";
+        btn.disabled = state === "running";
+        btn.onclick = () => installFeature(f);
+        box.appendChild(btn);
+      }
+    }
+    if (state === "running") {
+      const bar = el("progress");
+      bar.max = 100; bar.value = job.percent || 0; bar.style.width = "100%";
+      box.append(bar, el("p", "hint", job.step || ""));
+    } else if (state === "error") {
+      box.appendChild(el("p", "hint", "Install failed: " + (job.error || "")));
+    } else if (state === "done" && !f.installed) {
+      box.appendChild(el("p", "hint", job.step || ""));
+    }
+    pane.appendChild(box);
+  });
+  if (running && !_featTimer) {
+    _featTimer = setInterval(() => loadFeatures(true), 2000);
+  } else if (!running && _featTimer) {
+    clearInterval(_featTimer);
+    _featTimer = null;
+  }
+}
+
+async function installFeature(f) {
+  let text = `Install ${f.title}?\n\nThis downloads about ${(f.download_gb || 0).toFixed(1)} GB into ComfyUI's models folder.`
+    + "\nWhen it adds ComfyUI nodes, ComfyUI restarts at the end: a picture being made stops, waiting pictures stay in the queue.";
+  if (f.warn) text += "\n\n" + f.warn;
+  if (!confirm(text)) return;
+  try {
+    await api(`/api/features/${encodeURIComponent(f.id)}/install`, { method: "POST", body: "{}" });
+    try { skToast(`Installing ${f.title}…`); } catch (_) {}
+  } catch (e) {
+    alert("Could not start: " + (e && e.message ? e.message : e));
+  }
+  loadFeatures(true);
+}
+
+loadFeatures(false);
+setInterval(() => loadFeatures(false), 60000);

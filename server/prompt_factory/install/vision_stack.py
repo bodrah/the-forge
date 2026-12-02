@@ -169,7 +169,14 @@ def pick_to_manifest_items(pick: VisionPick, subdir: str = "llm_gguf") -> list[d
 
 
 def ensure_llama_server(root: Path, *, vendor: str = "nvidia") -> dict[str, Any]:
-    """Download llama-server into <root>/bin if missing."""
+    """Download llama-server into <root>/bin if missing (Vulkan build, see features.py)."""
+    from prompt_factory.features import install_llama_server
+
+    return install_llama_server(root)
+
+
+def _old_ensure_llama_server(root: Path, *, vendor: str = "nvidia") -> dict[str, Any]:
+    """Old way (kept for reference): /releases/latest is an empty tag now."""
     bin_dir = root / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":

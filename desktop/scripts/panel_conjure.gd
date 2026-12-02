@@ -1449,3 +1449,12 @@ func _picked_name(opt: OptionButton) -> String:
 	if opt == null or opt.selected < 0:
 		return ""
 	return opt.get_item_text(opt.selected)
+
+
+## Optional features: Transmute needs the AI writer (Settings ▸ Features).
+func apply_features() -> void:
+	var w := preload("res://scripts/feature_gate.gd").on("writer")
+	if transmute_btn:
+		transmute_btn.visible = w
+	if undo_btn and not w:
+		undo_btn.visible = false

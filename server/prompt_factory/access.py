@@ -22,6 +22,8 @@ COMMON: list[Rule] = [
     ("GET", r"^/api/ready$"),
     # sampler / scheduler lists and each model family's default pair
     ("GET", r"^/api/sampling$"),
+    # which optional features are installed (the apps hide the others)
+    ("GET", r"^/api/features$"),
     ("GET", r"^/static/"),
     # Shared tab. Each route re-checks the grant itself.
     ("*", r"^/api/shared/"),

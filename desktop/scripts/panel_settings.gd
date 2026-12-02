@@ -7,6 +7,7 @@ const Art = preload("res://scripts/forge_art.gd")
 
 const PANES := [
 	["display", "Text & display", false],
+	["features", "Features", true],
 	["keyring", "The Keyring", false],
 	["outposts", "The Outposts", false],
 	["grimoire", "The Grimoire", false],
@@ -20,6 +21,7 @@ const PANES := [
 ]
 const EngineRoom = preload("res://scripts/vault_engine.gd")
 const DisplayPane = preload("res://scripts/vault_display.gd")
+const FeaturesPane = preload("res://scripts/vault_features.gd")
 
 var desk: Control
 var _rail: Dictionary = {}
@@ -385,7 +387,7 @@ func _saved_pane() -> String:
 	var saved := str(ForgeApi.section_pref("settings", "pane", "keyring"))
 	if not _rail.has(saved):
 		return "keyring"
-	if (saved == "people" or saved == "storage") and not pane_visible(saved):
+	if (saved == "people" or saved == "storage" or saved == "features") and not pane_visible(saved):
 		return "keyring"
 	return saved
 
@@ -426,6 +428,8 @@ func _show_pane(id: String) -> void:
 			_load_engines(token)
 		"display":
 			_load_display(token)
+		"features":
+			_load_features(token)
 		_:
 			_load_keyring(token)
 	_lu_busy()
@@ -438,6 +442,8 @@ func _check_role() -> void:
 	_owner = me.ok and str(me.json.get("role", "")) == "owner"
 	if _rail.has("people"):
 		(_rail["people"] as BaseButton).visible = _owner
+	if _rail.has("features"):
+		(_rail["features"] as BaseButton).visible = _owner
 	if _owner:
 		var st: Dictionary = await ForgeApi.request("GET", "/api/storage/status", null, false, 20.0)
 		if not is_inside_tree():
@@ -4717,6 +4723,12 @@ func _change_location(target: Dictionary) -> void:
 # ── Decrees ──────────────────────────────────────────────────────────
 
 ## Forge API keys, Qwen start/stop/unload, preflight, resources (vault_engine.gd).
+func _load_features(_token: int) -> void:
+	var pane := FeaturesPane.new()
+	pane.desk = desk
+	_body.add_child(pane)
+
+
 func _load_display(_token: int) -> void:
 	_body.add_child(DisplayPane.new())
 

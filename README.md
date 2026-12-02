@@ -197,7 +197,25 @@ If you already had ComfyUI, its own `models` folder is used.
 
 All your pictures are in the **Gallery** tab, and saved as files in `server/outputs`.
 
-### 5. Problems
+### 5. Add features (optional)
+
+A new install shows only what works without extra parts. The rest stays hidden until
+you install it: **Settings** > **The Vault** > **Features** (web page, owner account) or
+**Settings** > **Features** (desktop app). Each **Install** button really downloads the
+files into ComfyUI's models folder and adds the ComfyUI nodes it needs.
+
+| Feature | What it adds | Download |
+|---------|--------------|----------|
+| AI writer and picture reader | Transmute, the Vision tab, Storyboard, prompt changes on The Mountain. A small uncensored Gemma 4 AI on this PC (llama-server, Vulkan). | 4–7 GB |
+| Upscaler | Monster Lab "grow" and Repair Bay upscale (4x-UltraSharp). | 0.1 GB |
+| Face finder | Repair Bay face repair (face_yolov8m). | 0.05 GB |
+| Picture editing | Repair Bay edit and Monster Lab mix (Qwen Image Edit 2511). Best with 12 GB graphics memory. | 21–23 GB |
+| Video (LTX 2.3) | LTX Anim and Text to Video. Not installable from here yet. | – |
+
+When a feature adds ComfyUI nodes, ComfyUI restarts at the end (a picture being made
+stops; waiting pictures stay in the queue).
+
+### 6. Problems
 
 | What you see | What to do |
 |--------------|-----------|
@@ -207,6 +225,7 @@ All your pictures are in the **Gallery** tab, and saved as files in `server/outp
 | "Nothing answered at 127.0.0.1:8188" (ComfyUI) | Wait a minute: ComfyUI loads after The Forge. Still nothing: read the end of `server\data\comfyui.log`. |
 | The **Checkpoint** list is empty. | Add a model (step 3), then click **Refresh**. |
 | CivitAI downloads fail. | Add the CivitAI key (step 2). |
+| "certificate has expired" or "CERTIFICATE_VERIFY_FAILED" | Set the PC's clock right (Windows: Settings > Time & language > Set time automatically). An antivirus that scans web traffic can also cause it. |
 | "Out of memory", or it is very slow on an 8 GB card. | Use a smaller resolution and **Images** 1. Use SDXL or SD 1.5 models, not Flux, on 8 GB. |
 
 ### Start and stop by hand

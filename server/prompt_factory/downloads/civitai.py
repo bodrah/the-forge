@@ -17,6 +17,7 @@ import urllib.error
 import json
 
 from prompt_factory.downloads.family import family_for_base_model
+from prompt_factory import net_ssl
 
 BASE = "https://civitai.com/api/v1"
 
@@ -87,14 +88,14 @@ class CivitaiClient:
             url = f"{url}?{qs}"
         req = urllib.request.Request(url, headers=self._headers(), method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=net_ssl.context()) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")[:500]
             return {"error": f"HTTP {e.code}", "details": body, "status_code": e.code}
         except Exception as e:
-            return {"error": str(e), "details": None, "status_code": None}
+            return {"error": net_ssl.explain(e), "details": None, "status_code": None}
 
     def search(
         self,

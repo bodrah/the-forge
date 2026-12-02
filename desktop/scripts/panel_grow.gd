@@ -12,6 +12,10 @@ const VideoHistory = preload("res://scripts/video_history.gd")
 const MODES := [["match", "Match my picture size (832x1216)"], ["2x", "Double it (2x)"], ["4x", "Four times (4x)"]]
 
 var desk: Control
+# Sections hidden when their feature is not installed (apply_features).
+var _sec_videos: Control
+var _sec_pictures: Control
+var _sec_mix: Control
 var videos: Array = []          # [{key, prompt_id?, path?, file, meta, upload}]
 var picked: Dictionary = {}     # key -> true
 var pictures: Array = []        # [{path, rel_path, run_id, name}]
@@ -58,6 +62,7 @@ func _ready() -> void:
 
 	# ── Grow videos ──
 	var gv := UI.section(form, "Grow videos")
+	_sec_videos = gv.get_parent()
 	gv.add_child(UI.hint("Tick finished videos, choose how big, then press Make My Monster Grow. The picture is grown with 4x-UltraSharp and the original sound is put back."))
 	var r1 := UI.row(gv, 10)
 	r1.add_child(UI.hint("How big", false))
@@ -98,6 +103,7 @@ func _ready() -> void:
 
 	# ── Grow pictures ──
 	var gp := UI.section(form, "Grow pictures — stills 2× or 4×")
+	_sec_pictures = gp.get_parent()
 	gp.add_child(UI.hint("The bigger picture is saved next to the old one in outputs/<run>/detailed. The old picture is not changed."))
 	pic_strip = HFlowContainer.new()
 	pic_strip.add_theme_constant_override("h_separation", 8)
@@ -123,6 +129,7 @@ func _ready() -> void:
 
 	# ── Mix pictures ──
 	var mx := UI.section(form, "Mix pictures — up to 5 into one")
+	_sec_mix = mx.get_parent()
 	mx.add_child(UI.hint("Pick 2 to 5 pictures, then say what to build. Refer to them by number: \"put the woman from picture 1 into the room from picture 2\". Picture 1 sets the shape of the result."))
 	mix_strip = HFlowContainer.new()
 	mix_strip.add_theme_constant_override("h_separation", 8)
@@ -555,3 +562,11 @@ func _clear_done() -> void:
 	var res: Dictionary = await ForgeApi.request("POST", "/api/upscale/video/clear", {})
 	ForgeApi.notify("Removed %d finished row(s)" % int(res.json.get("removed", 0)) if res.ok else "Clear failed: %s" % res.error, not res.ok)
 	poll_queue()
+
+
+## Optional features: growing needs the upscaler, mixing needs picture editing.
+func apply_features() -> void:
+	var gate = preload("res://scripts/feature_gate.gd")
+	for pair in [[_sec_videos, "upscale"], [_sec_pictures, "upscale"], [_sec_mix, "edit"]]:
+		if pair[0]:
+			(pair[0] as Control).visible = gate.on(str(pair[1]))

@@ -830,3 +830,12 @@ func _rebalance() -> void:
 	ForgeApi.notify("%d job(s) now on the shared line%s" % [int(res.json.get("count", 0)), (" · %d left pinned" % sk) if sk else ""], false)
 	if desk:
 		desk.request_refresh()
+
+
+## Optional features: Transmute (and its extra direction line) needs the AI writer.
+func apply_features() -> void:
+	var w := preload("res://scripts/feature_gate.gd").on("writer")
+	if tx_btn:
+		tx_btn.visible = w
+	if extra:
+		extra.visible = w

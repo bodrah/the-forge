@@ -351,6 +351,13 @@ func _ready() -> void:
 	# Buttons beside labelled fields keep their normal height (all pages).
 	preload("res://scripts/ui_kit.gd").tidy(host)
 	_show("conjure")
+	# Optional features: hide what is not installed (asked again every minute).
+	call_deferred("refresh_features")
+	var feature_timer := Timer.new()
+	feature_timer.wait_time = 60.0
+	feature_timer.autostart = true
+	feature_timer.timeout.connect(refresh_features)
+	add_child(feature_timer)
 
 	_confirm = ConfirmationDialog.new()
 	_confirm.ok_button_text = "Continue"
@@ -1295,3 +1302,32 @@ func _fit_short() -> void:
 		_header_badge.visible = not short
 	if _header:
 		_header.custom_minimum_size.y = 100.0 if short else 176.0
+
+
+# ── Optional features (Settings ▸ Features) ──────────────────────────────
+const FeatureGate = preload("res://scripts/feature_gate.gd")
+
+
+## Ask the server which optional features are installed, then hide the rest.
+## An older server without the route: nothing is hidden.
+func refresh_features() -> void:
+	var res: Dictionary = await ForgeApi.request("GET", "/api/features", null, false, 20.0)
+	if not is_inside_tree() or not res.ok:
+		return
+	var inst = res.json.get("installed", null)
+	if typeof(inst) != TYPE_DICTIONARY:
+		return
+	FeatureGate.installed = inst
+	FeatureGate.known = true
+	apply_features()
+
+
+func apply_features() -> void:
+	for id in _buttons:
+		(_buttons[id] as Control).visible = FeatureGate.tab_on(str(id))
+	for id in _pages:
+		var page = _pages[id]
+		if page and page.has_method("apply_features"):
+			page.apply_features()
+	if not FeatureGate.tab_on(_current):
+		_show("conjure")

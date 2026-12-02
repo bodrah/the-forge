@@ -16,6 +16,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 LAUNCH = SERVER_DIR / "data" / "launch.json"
@@ -29,6 +30,62 @@ def _up(url: str) -> bool:
             return r.status == 200
     except Exception:  # noqa: BLE001 - any failure means "not answering"
         return False
+
+
+def restart(cfg: dict | None = None) -> str:
+    """Stop the ComfyUI the installer made, then start it again (new nodes load
+    only at start). A ComfyUI that does not live in that folder is left alone."""
+    try:
+        info = json.loads(LAUNCH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "Restart ComfyUI yourself so it loads the new nodes."
+    start = str(info.get("comfy_start") or "")
+    if not start or not Path(start).is_file():
+        return "Restart ComfyUI yourself so it loads the new nodes."
+    folder = str(Path(start).parent.resolve()).lower()
+    url = str(info.get("comfy_url") or "http://127.0.0.1:8188")
+    port = urlparse(url).port or 8188
+    try:
+        import psutil
+    except ImportError:
+        return "Restart ComfyUI yourself so it loads the new nodes."
+
+    def mine(p) -> bool:
+        try:
+            exe = (p.exe() or "").lower()
+            cmd = " ".join(p.cmdline() or []).lower()
+        except Exception:  # noqa: BLE001
+            return False
+        return exe.startswith(folder) or folder in cmd
+
+    top = None
+    for c in psutil.net_connections(kind="tcp"):
+        if c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN and c.pid:
+            p = psutil.Process(c.pid)
+            for _ in range(6):            # climb to the highest program of this install
+                if mine(p):
+                    top = p
+                parent = p.parent()
+                if parent is None:
+                    break
+                p = parent
+            break
+    if top is None and _up(url):
+        return "ComfyUI is not the one The Forge installed: restart it yourself so it loads the new nodes."
+    if top is not None:
+        procs = [top] + top.children(recursive=True)
+        for p in procs:
+            try:
+                p.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        psutil.wait_procs(procs, timeout=20)
+    MARK.unlink(missing_ok=True)
+    for _ in range(20):                    # wait until the port is free
+        if not _up(url):
+            break
+        time.sleep(1)
+    return ensure_running(cfg)
 
 
 def ensure_running(cfg: dict | None = None) -> str:

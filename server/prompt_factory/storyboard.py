@@ -60,6 +60,12 @@ def _llm(cfg: dict) -> tuple[str, str, dict]:
     model = llm.get("model")
     if not model:
         raise RuntimeError("llm.model is not configured")
+    try:
+        from prompt_factory.llm.server import ensure_up
+
+        ensure_up(cfg)          # the local AI starts when it is needed
+    except Exception:  # noqa: BLE001 - the call itself reports a dead AI
+        pass
     return llm.get("base_url") or "http://127.0.0.1:11434/v1", model, llm
 
 

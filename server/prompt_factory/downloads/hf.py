@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from prompt_factory.downloads.civitai import TYPE_TO_SUBDIR
+from prompt_factory import net_ssl
 
 
 def _headers(token: str | None) -> dict[str, str]:
@@ -35,7 +36,7 @@ def search_models(
     url = f"https://huggingface.co/api/models?{params}"
     req = urllib.request.Request(url, headers=_headers(token), method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=net_ssl.context()) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         return {"error": f"HTTP {e.code}", "details": e.read()[:300].decode("utf-8", errors="replace")}
@@ -71,7 +72,7 @@ def list_repo_files(
     url = f"https://huggingface.co/api/models/{quote(repo_id, safe='/')}/tree/main"
     req = urllib.request.Request(url, headers=_headers(token), method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=45, context=net_ssl.context()) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         return {"error": f"HTTP {e.code}", "details": e.read()[:300].decode("utf-8", errors="replace")}

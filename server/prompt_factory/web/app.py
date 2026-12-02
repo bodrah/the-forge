@@ -1114,6 +1114,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
         else:
             system = _load_evolve_prompt()
 
+        # The local AI (Settings > Features > AI writer) starts when it is needed.
+        try:
+            from prompt_factory.llm.server import ensure_up as _llm_up
+
+            _llm_up(c)
+        except Exception:  # noqa: BLE001 - the check below reports a dead AI
+            pass
+
         # Distinguish "the LLM is dead" from "the LLM refused" so the UI can
         # offer to resurrect it instead of showing a generic failure.
         import socket as _sock
@@ -1175,6 +1183,29 @@ def create_app(config_path: str | None = None) -> FastAPI:
         each model family (profiles/image/*.py). The apps fill their Sampler and
         Scheduler boxes from this, and set a family's default when the model changes."""
         return {"ok": True, **_sampling_lists(), "families": _all_family_sampling()}
+
+    @app.get("/api/features")
+    def api_features(fresh: int = 0):
+        """Optional features (AI writer, upscaler, face finder, picture editing,
+        video): installed or not, and an install in progress. The apps hide what
+        is not installed; the owner installs it from Settings > Features."""
+        from prompt_factory import features as _features
+
+        data = _features.all_status(cfg(), fresh=bool(fresh))
+        if not _scope.is_owner():
+            # Other accounts only need to know what to show.
+            return {"installed": data["installed"]}
+        return data
+
+    @app.post("/api/features/{fid}/install")
+    def api_feature_install(fid: str):
+        """Owner only (not in access.py): download and set up one feature."""
+        from prompt_factory import features as _features
+
+        res = _features.start_install(fid, cfg)
+        if not res.get("ok"):
+            raise HTTPException(409, res.get("error") or "could not start")
+        return res
 
     @app.get("/api/health")
     def health():
