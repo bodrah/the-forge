@@ -239,6 +239,10 @@ def run_round(
         _BOARD = None  # type: ignore
 
     char_path = Path(cfg["paths"]["character_file"])
+    if not char_path.is_file():
+        from prompt_factory.first_run import ensure_character_file
+
+        ensure_character_file(cfg)
     pack = load_pack(char_path)
     require_locked(pack)
 

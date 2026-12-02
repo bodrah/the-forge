@@ -4746,7 +4746,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
         """Full LTX LoRA download catalog from manifests/loras_ltx.json."""
         manifest = _load_ltx_lora_manifest()
         if not manifest:
-            raise HTTPException(404, "manifests/loras_ltx.json missing — run scripts/fetch_ltx_loras_manifest.py")
+            # No catalog ships with The Forge: an empty list, not an error.
+            return {"items": [], "essential_items": [], "item_count": 0, "essential_count": 0,
+                    "subdir": "loras/LTX-2.3", "description": "No LoRA catalog. Download LoRAs in The Summoning Circle."}
         return manifest
 
     def _ltx_import_dir(c: dict) -> Path:
@@ -8120,6 +8122,35 @@ def create_app(config_path: str | None = None) -> FastAPI:
             ".tiff": "image/tiff",
         }.get(p.suffix.lower())
         return FileResponse(p, media_type=media, content_disposition_type="inline")
+
+    # ── Model needs: "your new Anima model needs these files" (owner only) ──
+    @app.get("/api/requirements/offers")
+    def requirements_offers():
+        from prompt_factory import requirement_offers as ro
+        from prompt_factory.downloads.keys import get_civitai_key
+
+        c = cfg()
+        return {"offers": ro.current(c), "civitai_key": bool(get_civitai_key(c)[0])}
+
+    @app.get("/api/requirements/check")
+    def requirements_check(checkpoint: str = ""):
+        from prompt_factory import requirement_offers as ro
+        from prompt_factory.downloads.keys import get_civitai_key
+
+        c = cfg()
+        return {**ro.check_checkpoint(c, checkpoint), "civitai_key": bool(get_civitai_key(c)[0])}
+
+    @app.post("/api/requirements/offers/{offer_id}/download")
+    def requirements_download(offer_id: str):
+        from prompt_factory import requirement_offers as ro
+
+        return ro.accept(cfg(), offer_id)
+
+    @app.post("/api/requirements/offers/{offer_id}/dismiss")
+    def requirements_dismiss(offer_id: str):
+        from prompt_factory import requirement_offers as ro
+
+        return ro.dismiss(offer_id)
 
     # ── Update The Forge from GitHub (owner only: no access rule opens it) ──
     @app.get("/api/forge/update/check")

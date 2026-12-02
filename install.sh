@@ -105,7 +105,18 @@ get_code() {
     step "Getting The Forge into $ROOT"
     if [ -f "$ROOT/server/requirements.txt" ]; then
         if [ -d "$ROOT/.git" ]; then
-            git -C "$ROOT" pull --ff-only
+            if ! git -C "$ROOT" pull --ff-only; then
+                # Files of The Forge edited by hand block the update. Keep a copy
+                # in server/data/local-changes-<time>/, reset them, try again.
+                local keep f
+                keep="$ROOT/server/data/local-changes-$(date +%Y%m%d-%H%M%S)"
+                while IFS= read -r f; do
+                    [ -n "$f" ] && [ -f "$ROOT/$f" ] && mkdir -p "$keep/$(dirname "$f")" && cp -p "$ROOT/$f" "$keep/$f"
+                done < <(git -C "$ROOT" diff --name-only)
+                git -C "$ROOT" checkout -- .
+                info "your own changes were saved in $keep"
+                git -C "$ROOT" pull --ff-only || die "Could not update the copy in $ROOT (see the git lines above)."
+            fi
             ok "updated the copy that was already there"
         else
             ok "a copy is already there; using it as it is"

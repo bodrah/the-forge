@@ -874,6 +874,10 @@ func _conjure(to_jail: bool, to_front := false) -> void:
 		await desk.hermes_gate()
 	if not is_inside_tree():
 		return
+	# A model family with missing files (Anima): offer them instead of a ComfyUI error.
+	if not to_jail and not await preload("res://scripts/requirements_offer.gd").check_before_job(desk, _checkpoint()):
+		status.text = "This model needs more files first (see the window)."
+		return
 	status.text = "Rushing to the front…" if to_front and not to_jail else "Queueing…"
 	var body := _body_from_page(text, to_jail)
 	# Rush: the server puts every picture at the front, in order, in this one

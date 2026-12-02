@@ -9478,6 +9478,8 @@ async function qgConjure(rush) {
       // ⚡ Rush: the server puts them at the front, in order, in one call.
       front: !!rush,
     };
+    // A model family with missing files (Anima): offer them instead of a ComfyUI error.
+    if (window.forgeCheckRequirements && !(await window.forgeCheckRequirements(body.checkpoint))) return;
     const st = $("#qgStatus");
     if (rush && st) st.textContent = "⚡ Rushing to the front…";
     try {

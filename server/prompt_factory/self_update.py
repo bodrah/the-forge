@@ -143,6 +143,12 @@ def _run(cfg: dict | None) -> None:
             _say("Getting the new files with git...")
             r = _git("pull", "--ff-only", "origin", branch)
             text = (r.stdout + r.stderr).strip()
+            if r.returncode != 0 and ("local changes" in text or "would be overwritten" in text):
+                kept = _set_aside_local_changes()
+                if kept:
+                    _say(f"Your own changes to {len(kept[1])} file(s) were saved in {kept[0]} - getting the new version.")
+                    r = _git("pull", "--ff-only", "origin", branch)
+                    text = (r.stdout + r.stderr).strip()
             if r.returncode != 0:
                 raise RuntimeError("git could not update this copy:\n" + text[-1500:] +
                                    "\n\nIf you changed files of The Forge yourself, git refuses to overwrite them.")
@@ -173,6 +179,24 @@ def _run(cfg: dict | None) -> None:
     finally:
         with _lock:
             _status.update(running=False, done=True)
+
+
+def _set_aside_local_changes() -> tuple[str, list[str]] | None:
+    """Files of The Forge that were edited by hand block a git update. Copy them
+    to server/data/local-changes-<time>/ (nothing is lost), then reset them."""
+    r = _git("diff", "--name-only", timeout=30)
+    files = [f.strip() for f in r.stdout.splitlines() if f.strip()]
+    if not files:
+        return None
+    dest = SERVER_DIR / "data" / f"local-changes-{time.strftime('%Y%m%d-%H%M%S')}"
+    for f in files:
+        src = REPO_ROOT / f
+        if src.is_file():
+            out = dest / f
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, out)
+    _git("checkout", "--", *files, timeout=60)
+    return str(dest.relative_to(REPO_ROOT)), files
 
 
 def _zip_update(repo: str, branch: str) -> bool:

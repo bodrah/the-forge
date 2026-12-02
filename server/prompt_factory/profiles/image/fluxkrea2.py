@@ -28,9 +28,7 @@ PROFILE = {
         "t5": "t5xxl_fp8_e4m3fn.safetensors",
         "vae": "FLUX1/ae.safetensors",
     },
-    "workflow_bundle": [
-        "workflows/image/fluxkrea2/FLUX_KREA_6.json",
-    ],
+    "workflow_bundle": [],
     "required_nodes": [
         "ComfyUI-GGUF",
         "ComfyUI-KJNodes",

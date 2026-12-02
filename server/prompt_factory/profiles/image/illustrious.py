@@ -17,12 +17,9 @@ PROFILE = {
     "lora_subdir": "loras/illustrious",
     "required_files": {
         "checkpoint_examples": [
-            "illustrious/waiNSFWIllustrious_v140.safetensors",
         ],
     },
-    "workflow_bundle": [
-        "workflows/image/illustrious/master_v4.5_illustrious.json",
-    ],
+    "workflow_bundle": [],
     "graph_module": "prompt_factory.comfy.graphs.illustrious",
     "status": "production",
     "defaults": {
@@ -32,6 +29,6 @@ PROFILE = {
         "cfg": 5.5,
         "sampler_name": "euler_ancestral",
         "scheduler": "normal",
-        "checkpoint": "illustrious/waiNSFWIllustrious_v140.safetensors",
+        "checkpoint": "",
     },
 }

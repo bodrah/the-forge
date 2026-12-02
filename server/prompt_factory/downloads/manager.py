@@ -93,7 +93,8 @@ def models_root_from_cfg(cfg: dict[str, Any] | None) -> Path:
         roots = (cfg.get("paths") or {}).get("model_roots") or []
         if roots:
             return Path(roots[0])
-    return Path(r"D:\models")
+    # No drive is assumed: fall back to the models folder next to the server.
+    return Path(__file__).resolve().parents[2] / "models"
 
 
 def resolve_dest(
@@ -443,6 +444,15 @@ def _run_job(job_id: str) -> None:
 
             cfg = load_config()
             post_download_refresh(cfg)
+        except Exception:
+            pass
+        # A new model family member (Anima): check what it still needs and offer it.
+        try:
+            from prompt_factory.config import load_config
+            from prompt_factory.requirement_offers import note_download
+
+            if not job.box:
+                note_download(load_config(), job)
         except Exception:
             pass
     except Exception as e:

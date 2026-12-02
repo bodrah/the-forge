@@ -95,11 +95,15 @@ def inject_tiled_vae_decode(
             inputs = dict(node.get("inputs") or {})
             inputs.setdefault("tile_size", tile_size)
             inputs.setdefault("overlap", overlap)
+            inputs.setdefault("temporal_size", 64)    # required by newer ComfyUI
+            inputs.setdefault("temporal_overlap", 8)
             out[nid] = {"class_type": "VAEDecodeTiled", "inputs": inputs}
         elif node.get("class_type") == "VAEEncode":
             inputs = dict(node.get("inputs") or {})
             inputs.setdefault("tile_size", tile_size)
             inputs.setdefault("overlap", overlap)
+            inputs.setdefault("temporal_size", 64)    # required by newer ComfyUI
+            inputs.setdefault("temporal_overlap", 8)
             out[nid] = {"class_type": "VAEEncodeTiled", "inputs": inputs}
     return out
 

@@ -18,10 +18,7 @@ BACKEND = {
         "24": "Q4_K_M+ · max_long 1344 · len 193",
     },
     "auto_hw": True,
-    "workflow_bundle": [
-        "workflows/ltx/LTX-23_9in1.json",
-        "workflows/ltx/LTX23_I2V_Master_UI.json",
-    ],
+    "workflow_bundle": [],
     "required_nodes": [
         "ComfyUI-GGUF",
         "ComfyUI-LTXVideo",

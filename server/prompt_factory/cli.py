@@ -604,6 +604,12 @@ def cmd_serve(args) -> int:
         print("  Tip: for access from other devices, install Tailscale and set serve.host: auto")
     print("Comfy backend:", cfg["paths"].get("comfy_url"))
     try:
+        from prompt_factory.first_run import ensure_character_file
+
+        print("Character pack:", ensure_character_file(cfg))
+    except Exception as e:  # noqa: BLE001
+        print(f"character pack check skipped: {e}")
+    try:
         from prompt_factory.comfy_autostart import ensure_running
 
         print("ComfyUI:", ensure_running(cfg))

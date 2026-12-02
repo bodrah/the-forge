@@ -34,33 +34,45 @@ class MissingAsset:
         return asdict(self)
 
 
-# Known download recipes (HuggingFace — free for Qwen Image support files)
+# Known download recipes. Anima's support files come from the official Anima
+# page on Hugging Face (public, no login). The Turbo LoRA that every Anima job
+# uses comes from CivitAI and needs the CivitAI key.
+_ANIMA_HF = "https://huggingface.co/circlestone-labs/Anima/resolve/main/"
+ANIMA_TURBO = "TURBO_for_ANIMA_-less_steps-_-_v2-9.safetensors"   # the name the Anima graphs add
 _DOWNLOAD_RECIPES: dict[str, dict[str, Any]] = {
     "qwen_image_vae": {
-        "source": "huggingface",
-        "repo_id": "Comfy-Org/Qwen-Image_ComfyUI",
-        "repo_file": "split_files/vae/qwen_image_vae.safetensors",
+        "source": "url",
         "filename": "qwen_image_vae.safetensors",
         "subdir": "vae/QwenImage",
         "comfy_name": r"QwenImage\qwen_image_vae.safetensors",
-        "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
-        "needs_hf": False,  # public
+        "url": _ANIMA_HF + "split_files/vae/qwen_image_vae.safetensors",
+        "size_mb": 254,
+        "where": "Hugging Face (circlestone-labs/Anima)",
+        "needs_hf": False,
         "needs_civitai": False,
     },
     "qwen_3_600m": {
-        "source": "huggingface",
-        "repo_id": "Comfy-Org/Qwen-Image_ComfyUI",
-        "repo_file": "split_files/text_encoders/qwen_3_600m.safetensors",
+        "source": "url",
+        # saved under the name The Forge asks ComfyUI for
         "filename": "qwen_3_600m.safetensors",
         "subdir": "text_encoders",
         "comfy_name": "qwen_3_600m.safetensors",
-        # Fallback URL pattern — may need alternate repo; preflight will try
-        "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_3_600m.safetensors",
-        "alt_urls": [
-            "https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/model.safetensors",
-        ],
+        "url": _ANIMA_HF + "split_files/text_encoders/qwen_3_06b_base.safetensors",
+        "size_mb": 1190,
+        "where": "Hugging Face (circlestone-labs/Anima)",
         "needs_hf": False,
         "needs_civitai": False,
+    },
+    "anima_turbo": {
+        "source": "civitai",
+        "filename": ANIMA_TURBO,
+        "subdir": "loras",
+        "comfy_name": ANIMA_TURBO,
+        "url": "https://civitai.com/api/download/models/3139645",
+        "size_mb": 228,
+        "where": "CivitAI (TURBO for ANIMA v2.9 by n_Arno)",
+        "needs_hf": False,
+        "needs_civitai": True,
     },
 }
 
@@ -114,26 +126,24 @@ def _search_disk(filename: str) -> Path | None:
 
 
 def _models_root(cfg: dict[str, Any]) -> Path:
+    """The ComfyUI models folder: paths.comfy_models (the installer writes it),
+    else the download root, else the first model root."""
+    cm = ((cfg.get("paths") or {}).get("comfy_models") or "").strip()
+    if cm:
+        p = Path(cm)
+        return p if p.is_absolute() else (ROOT / p)
     from prompt_factory.downloads.manager import models_root_from_cfg
 
     return models_root_from_cfg(cfg)
 
 
+def _swarm_models_root():  # kept for old callers: there is no SwarmUI folder to assume
+    return None
+
+
 def _local_dest_for_recipe(cfg: dict[str, Any], recipe: dict[str, Any]) -> Path:
-    root = _models_root(cfg)
-    sub = recipe.get("subdir") or "misc"
-    # Prefer Swarm VAE path if Swarm models exist (Comfy already sees them)
-    swarm_vae = ((_swarm_models_root() or Path()) / "VAE")
-    swarm_te = ((_swarm_models_root() or Path()) / "text_encoders")
-    fname = recipe.get("filename") or "download.bin"
-    if "vae" in sub.lower() and swarm_vae.is_dir():
-        dest = swarm_vae / "QwenImage" / fname if "QwenImage" in sub or "qwen" in fname.lower() else swarm_vae / fname
-        if "QwenImage" in (recipe.get("comfy_name") or ""):
-            dest = swarm_vae / "QwenImage" / fname
-        return dest
-    if "text" in sub.lower() and swarm_te.is_dir():
-        return swarm_te / fname
-    return root / sub.replace("\\", "/") / fname
+    sub = (recipe.get("subdir") or "misc").replace("\\", "/")
+    return _models_root(cfg) / sub / (recipe.get("filename") or "download.bin")
 
 
 def anima_requirements(cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -167,6 +177,13 @@ def anima_requirements(cfg: dict[str, Any]) -> list[dict[str, Any]]:
             ],
             "display_name": "Anima VAE (qwen_image_vae)",
             "recipe_key": "qwen_image_vae",
+        },
+        {
+            "role": "lora",
+            "comfy_folder": "loras",
+            "wanted_names": [ANIMA_TURBO],
+            "display_name": "Anima speed LoRA (TURBO for ANIMA v2.9)",
+            "recipe_key": "anima_turbo",
         },
     ]
 
@@ -455,39 +472,18 @@ def fix_local_copy(cfg: dict[str, Any], asset: dict[str, Any]) -> dict[str, Any]
         return {"ok": False, "error": "No local file to copy"}
 
     recipe = asset.get("download") or {}
-    # Prefer comfy name path structure
-    comfy_name = (recipe.get("comfy_name") or asset.get("wanted_names", [None])[0] or Path(src).name)
-    role = asset.get("role") or "other"
-
-    if role == "vae":
-        dest = ((_swarm_models_root() or Path()) / "VAE") / Path(
-            str(comfy_name).replace("/", "\\")
-        )
-        # ensure QwenImage subfolder when needed
-        if "qwen_image_vae" in Path(src).name.lower() and "QwenImage" not in str(dest):
-            dest = ((_swarm_models_root() or Path()) / "VAE" / "QwenImage") / Path(src).name
-    elif role == "clip":
-        dest = ((_swarm_models_root() or Path()) / "text_encoders") / Path(src).name
+    if recipe:
+        dest = _local_dest_for_recipe(cfg, recipe)
     else:
-        dest = _local_dest_for_recipe(cfg, recipe) if recipe else Path(src)
-
+        folder = asset.get("comfy_folder") or "misc"
+        dest = _models_root(cfg) / folder / Path(src).name
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.resolve() == Path(src).resolve():
             return {"ok": True, "dest": str(dest), "action": "already_in_place"}
         if not dest.is_file():
             shutil.copy2(src, dest)
-        # Also mirror into PF models for extra_model_paths
-        pf_root = Path(cfg.get("paths", {}).get("models_root") or (ROOT / "models"))
-        if role == "vae":
-            pf_dest = pf_root / "vae" / "QwenImage" / Path(src).name
-        elif role == "clip":
-            pf_dest = pf_root / "text_encoders" / Path(src).name
-        else:
-            pf_dest = None
-        if pf_dest and pf_dest.resolve() != Path(src).resolve() and not pf_dest.is_file():
-            pf_dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, pf_dest)
+        pf_dest = None
         return {
             "ok": True,
             "dest": str(dest),
@@ -527,15 +523,7 @@ def enqueue_download(cfg: dict[str, Any], asset: dict[str, Any]) -> dict[str, An
     civ, _ = get_civitai_key(cfg)
     hf, _ = get_hf_token(cfg)
     root = _models_root(cfg)
-    # Prefer Swarm-visible roots for Anima support files
-    if asset.get("role") == "vae":
-        root = (_swarm_models_root() or Path())
-        subdir = "VAE/QwenImage"
-    elif asset.get("role") == "clip":
-        root = (_swarm_models_root() or Path())
-        subdir = "text_encoders"
-    else:
-        subdir = recipe.get("subdir") or "misc"
+    subdir = recipe.get("subdir") or "misc"
 
     url = recipe.get("url") or ""
     job = download_manager.enqueue(
@@ -553,3 +541,26 @@ def enqueue_download(cfg: dict[str, Any], asset: dict[str, Any]) -> dict[str, An
         meta={"preflight": True, "role": asset.get("role")},
     )
     return {"ok": True, "job": job.to_dict()}
+
+
+def _on_disk(cfg: dict[str, Any], folder: str, wanted: list[str]) -> bool:
+    base = _models_root(cfg) / folder
+    if not base.is_dir():
+        return False
+    names = {Path(w.replace("\\", "/")).name.lower() for w in wanted}
+    for p in base.rglob("*.safetensors"):
+        if p.name.lower() in names and p.stat().st_size > 1000:
+            return True
+    return False
+
+
+def missing_on_disk(cfg: dict[str, Any], family: str) -> list[dict[str, Any]]:
+    """What a model family still needs, judged from the ComfyUI models folder.
+    Each entry: role, display_name, recipe_key and the download recipe."""
+    out: list[dict[str, Any]] = []
+    for req in profile_requirements(family, cfg):
+        if _on_disk(cfg, req["comfy_folder"], list(req["wanted_names"])):
+            continue
+        recipe = _DOWNLOAD_RECIPES.get(req.get("recipe_key") or "")
+        out.append({**req, "download": recipe, "status": "can_download" if recipe else "missing"})
+    return out

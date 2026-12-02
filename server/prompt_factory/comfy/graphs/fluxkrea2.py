@@ -171,6 +171,8 @@ def build_fluxkrea2_txt2img(
                 "vae": vae_ref,
                 "tile_size": 512,
                 "overlap": 64,
+                "temporal_size": 64,      # newer ComfyUI requires these two on
+                "temporal_overlap": 8,    # tiled VAE steps (only video uses them)
             },
         }
     else:

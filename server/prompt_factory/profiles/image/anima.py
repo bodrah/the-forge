@@ -33,12 +33,7 @@ PROFILE = {
         ],
         "turbo_lora_example": "anima-turbo-lora-v0.1.safetensors",
     },
-    "workflow_bundle": [
-        "workflows/image/anima/anima_simple_txt2img.json",
-        "workflows/image/anima/ANIMA.json",
-        "workflows/image/anima/master_v4.5_anima.json",
-        "workflows/image/anima/lonecat_simple_anima.json",
-    ],
+    "workflow_bundle": [],
     "required_nodes": [
         "ComfyUI-Anima-NAG",  # present on G: install
         "rgthree-comfy",  # Power Lora Loader in ANIMA.json

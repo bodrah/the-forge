@@ -157,6 +157,8 @@ def build_txt2img_workflow(
                 "vae": vae_ref,
                 "tile_size": int(tiled_vae_tile_size),
                 "overlap": int(tiled_vae_overlap),
+                "temporal_size": 64,      # newer ComfyUI requires these two on
+                "temporal_overlap": 8,    # tiled VAE steps (only video uses them)
             },
         }
     else:

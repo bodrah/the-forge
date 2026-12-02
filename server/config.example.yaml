@@ -38,10 +38,10 @@ ai_limits:
   max_loras: 2
   max_embeddings: 1
 
-# NSFW: prioritize FFrince concept embeddings with action LoRAs
+# Optional: concept embeddings you installed yourself (off by default; none ship with The Forge)
 nsfw_assist:
   ffrince:
-    enabled: true
+    enabled: false
     roots:
       - models/embeddings/FFrince
     max_embeddings: 1
@@ -146,29 +146,19 @@ ltx:
   # TOTAL cap = max_total (enhancers count toward the cap).
   loras:
     loader_node: DaSiWa_LTX2LoraLoader   # 12 slots available in OmniForge
-    # Always applied to every animated prompt (exact disk basenames):
-    enhancers:
-      - name: DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01
-        file: DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
-        comfy_ref: LTX-2.3/DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
-        abs_path: C:\ComfyUI\models\loras\LTX-2.3\DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors
-        strength: 1.0
-        vs: 1.0
-        as: 1.0
-        is_base_stack: true
-      - name: LTX2.3_Multi_step_video_reasoning_V0.1
-        file: LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
-        comfy_ref: LTX-2.3/LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
-        abs_path: C:\ComfyUI\models\loras\LTX-2.3\LTX2.3_Multi_step_video_reasoning_V0.1.safetensors
-        strength: 1.0
-        vs: 1.0
-        as: 1.0
-        is_base_stack: true
+    # Always applied to every animated prompt (exact disk basenames). None ship
+    # with The Forge; add your own, for example:
+    #   - name: my_motion_lora
+    #     file: my_motion_lora.safetensors
+    #     comfy_ref: LTX-2.3/my_motion_lora.safetensors
+    #     strength: 1.0
+    #     is_base_stack: true
+    enhancers: []
     # Max LoRAs on the stack for one animated WebP (includes enhancers above)
     max_total: 3
     # Optional extras from SQLite assets (kind=lora, base_model=ltx / path LTX-2.3)
-    # remaining slots = max_total - len(enhancers) = 1
-    max_from_db: 1
+    # remaining slots = max_total - len(enhancers)
+    max_from_db: 3
     use_lora_db: true
     db_base_model: ltx
     db_path_contains: LTX-2.3

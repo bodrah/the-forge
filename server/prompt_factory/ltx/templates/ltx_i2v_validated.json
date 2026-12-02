@@ -88,7 +88,7 @@
     "inputs": {
       "cfg": 3.0,
       "model": [
-        "601",
+        "500",
         0
       ],
       "positive": [
@@ -567,7 +567,7 @@
     "inputs": {
       "cfg": 3.0,
       "model": [
-        "601",
+        "500",
         0
       ],
       "positive": [
@@ -676,34 +676,6 @@
     },
     "_meta": {
       "title": "LTX video VAE"
-    }
-  },
-  "600": {
-    "class_type": "LoraLoaderModelOnly",
-    "inputs": {
-      "lora_name": "DaSiWa_LTX23_NSFW_Bodyphysics_Fluid_Motion_Enhancer_v01.safetensors",
-      "strength_model": 0.8,
-      "model": [
-        "500",
-        0
-      ]
-    },
-    "_meta": {
-      "title": "DaSiWa Bodyphysics @0.8"
-    }
-  },
-  "601": {
-    "class_type": "LoraLoaderModelOnly",
-    "inputs": {
-      "lora_name": "LTX2.3_Multi_step_video_reasoning_V0.1.safetensors",
-      "strength_model": 0.6,
-      "model": [
-        "600",
-        0
-      ]
-    },
-    "_meta": {
-      "title": "Multi-step reasoning @0.6"
     }
   }
 }

@@ -373,6 +373,12 @@ func _ready() -> void:
 	add_child(_push)
 	_timer.start()
 	_poll()
+	# "Your Anima model needs these files": a look every 30 seconds.
+	var req_timer := Timer.new()
+	req_timer.wait_time = 30.0
+	req_timer.timeout.connect(func(): preload("res://scripts/requirements_offer.gd").poll(self))
+	add_child(req_timer)
+	req_timer.start()
 	_poll_counts()
 
 

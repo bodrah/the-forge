@@ -126,6 +126,26 @@ function Get-ForgeCode {
             # Out-Host: git's own text must go to the screen, not into the
             # function's result (that would turn the folder path into garbage).
             git -C $root pull --ff-only | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                # Files of The Forge edited by hand block the update. Keep a copy
+                # in server\data\local-changes-<time>\, reset them, try again.
+                $changed = @(git -C $root diff --name-only | Where-Object { $_ })
+                if ($changed.Count -gt 0) {
+                    $keep = [IO.Path]::Combine($root, 'server', 'data', "local-changes-$(Get-Date -Format 'yyyyMMdd-HHmmss')")
+                    foreach ($f in $changed) {
+                        $src = [IO.Path]::Combine($root, $f)
+                        if (Test-Path -LiteralPath $src) {
+                            $dst = [IO.Path]::Combine($keep, $f)
+                            New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+                            Copy-Item -LiteralPath $src -Destination $dst -Force
+                        }
+                    }
+                    git -C $root checkout -- @changed | Out-Host
+                    Write-Info "your own changes to $($changed.Count) file(s) were saved in $keep"
+                    git -C $root pull --ff-only | Out-Host
+                }
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Could not update the copy in $root (see the git lines above)." }
             Write-Ok "updated the copy that was already there"
         } else {
             Write-Ok "a copy is already there; using it as it is"

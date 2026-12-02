@@ -1,4 +1,4 @@
-# Starter character pack — build.bat/build.sh copies to character.yaml if missing.
+# Starter character pack — The Forge makes data/character.yaml from it on first start.
 # Edit in WebUI Character tab, then Lock before Generate.
 state: editable
 revision: 1
