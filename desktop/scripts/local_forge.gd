@@ -50,6 +50,43 @@ static func start_script() -> String:
 	return ""
 
 
+## When this app last ran the start script (msec since the app started), -1 = never.
+static var started_msec := -1
+
+
+## App launch: when the server is on this PC, run the start script. It starts
+## The Forge server if it is down (the server then starts ComfyUI), or ComfyUI
+## alone if only ComfyUI is down; anything running is left alone.
+static func launch_check(url: String) -> bool:
+	if OS.get_environment("FORGE_DESK_SELFTEST") != "" or not is_local(url):
+		return false
+	var script := start_script()
+	if script == "" or start(script) < 0:
+		return false
+	started_msec = Time.get_ticks_msec()
+	return true
+
+
+## Did this app start The Forge in the last few minutes (so do not start it twice)?
+static func recently_started() -> bool:
+	return started_msec >= 0 and Time.get_ticks_msec() - started_msec < 180000
+
+
+## Windows only: when the app closes, stop The Forge and ComfyUI of this install.
+## Runs Stop-TheForge.ps1 hidden; it stops only processes that live in the install folder.
+static func stop_on_close(url: String) -> bool:
+	if OS.get_name() != "Windows" or OS.get_environment("FORGE_DESK_SELFTEST") != "" or not is_local(url):
+		return false
+	var start := start_script()
+	if start == "":
+		return false
+	var stop := start.get_base_dir().path_join("Stop-TheForge.ps1")
+	if not FileAccess.file_exists(stop):
+		return false
+	return OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass",
+		"-WindowStyle", "Hidden", "-File", stop]) > 0
+
+
 ## Start ComfyUI + The Forge (no browser: the app is the window). Returns the pid, or -1.
 static func start(script: String) -> int:
 	if OS.get_name() == "Windows":

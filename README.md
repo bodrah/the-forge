@@ -85,7 +85,8 @@ Already have ComfyUI? The installer finds it (running or on disk) and uses it in
 Set these before the command (PowerShell: `$env:FORGE_ADVANCED = '1'`; Linux: `FORGE_ADVANCED=1 bash install.sh`):
 
 - `FORGE_ADVANCED=1` – every question: folders, template, VRAM mode.
-- `FORGE_DESKTOP=1` – also install the desktop app.
+- `FORGE_DESKTOP=0` (Windows) – skip the desktop app; the icon then opens the browser.
+- `FORGE_DESKTOP=1` (Linux) – also install the desktop app.
 - `FORGE_DIR` – another folder than `%USERPROFILE%\TheForge` / `~/the-forge`.
 
 Prefer to read the script first? Download the repository, look at `install.ps1` /
@@ -96,18 +97,16 @@ Prefer to read the script first? Download the repository, look at `install.ps1` 
 
 ### 1. Start The Forge and make your login
 
-1. The installer starts The Forge for you at the end, and from then on it starts by
-   itself every time you log in to the PC. Your browser opens <http://127.0.0.1:7860>.
-   To open it later: double-click **The Forge** on the desktop (Linux: in the app menu).
-   The first start can take a minute or two.
-2. The first visit says *"First entry — forge your login"*. Pick a name and a password,
-   then click **Forge my login**. This account is the owner: it can change every setting.
+**Windows:** double-click **The Forge** on the desktop. It opens the desktop app, and the
+app starts ComfyUI and The Forge in the background (hidden, no windows). **Closing the
+app stops both.** The installer opens it once for you at the end.
 
-Two small windows (ComfyUI and The Forge) wait minimized in the taskbar. Closing them
-stops The Forge until the next login, or until you click the icon.
+**Linux:** The Forge starts by itself when you log in; **The Forge** in the app menu opens
+it in the browser. (To stop the start at login: delete `~/.config/autostart/the-forge.desktop`.)
 
-Do not want it to start at login? Windows: press `Win+R`, type `shell:startup`, delete
-**The Forge** there. Linux: delete `~/.config/autostart/the-forge.desktop`.
+The first start can take a minute or two. Then the first screen asks you to make a login
+(*"Create the first login"* in the app, *"Forge my login"* in the browser). Pick a name and a
+password. This account is the owner: it can change every setting.
 
 ### 2. Add your download keys (CivitAI and Hugging Face)
 
@@ -201,15 +200,17 @@ All your pictures are in the **Gallery** tab, and saved as files in `server/outp
 |--------------|-----------|
 | The installer stopped with a red error. | Run the same install command again. It continues where it stopped. |
 | "PyTorch could not use the graphics card", or *WinError 4551* | Windows Smart App Control blocked it. Settings > System > For developers > turn on **Developer Mode**, restart the PC, start The Forge again. Also update the graphics driver. |
-| The browser says it cannot reach `127.0.0.1:7860`. | Wait a minute after the first start, then reload. Still nothing: open the minimized "The Forge" window and read the last lines. |
+| "Could not reach 127.0.0.1:7860" | Wait a minute after the first start, then try again. Still nothing: read the end of `server\data\forge.log` (and `forge.err.log`). |
+| "Nothing answered at 127.0.0.1:8188" (ComfyUI) | Wait a minute: ComfyUI loads after The Forge. Still nothing: read the end of `server\data\comfyui.log`. |
 | The **Checkpoint** list is empty. | Add a model (step 3), then click **Refresh**. |
 | CivitAI downloads fail. | Add the CivitAI key (step 2). |
 | "Out of memory", or it is very slow on an 8 GB card. | Use a smaller resolution and **Images** 1. Use SDXL or SD 1.5 models, not Flux, on 8 GB. |
 
 ### Start and stop by hand
 
-Start: `server\scripts\Start-TheForge.ps1` (Windows) or `server/scripts/start-the-forge.sh`
-(Linux). Stop: close the ComfyUI and The Forge windows.
+Windows: start with `server\scripts\Start-TheForge.ps1`, stop with `server\scripts\Stop-TheForge.ps1`.
+Linux: start with `server/scripts/start-the-forge.sh`. Both run hidden; their output is in
+`server/data/forge.log` and `server/data/comfyui.log`.
 
 The server listens on this PC only (`127.0.0.1`). To use it from a phone or another PC,
 put your machines on a private network or VPN (for example [Tailscale](https://tailscale.com/))
@@ -217,10 +218,11 @@ and set `serve.host` in `server/config.yaml`. Do not open it to the public inter
 
 ## Desktop app
 
-Set `FORGE_DESKTOP=1` before the install command to get it. It downloads `ForgeDesk-windows.exe` or `ForgeDesk-linux.x86_64`
-from the [latest release](https://github.com/bodrah/the-forge/releases/latest) and adds a
-menu entry. On first start, type your server address (for example `http://127.0.0.1:7860`).
-If the server is on the same PC and not running, the app starts it by itself and waits for it.
+Windows: the installer installs it by default (set `FORGE_DESKTOP=0` to skip it). Linux: set
+`FORGE_DESKTOP=1` before the install command. It comes from the
+[latest release](https://github.com/bodrah/the-forge/releases/latest). On first start, type your server address (for example `http://127.0.0.1:7860`).
+When the server is on the same PC, the app starts The Forge and ComfyUI if they are not running,
+and on Windows closing the app stops them again.
 To build it yourself, see [desktop/README.md](desktop/README.md).
 
 ## Android app

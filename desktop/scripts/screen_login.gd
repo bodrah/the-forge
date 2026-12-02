@@ -146,12 +146,15 @@ func _autostart(err: String) -> bool:
 		return false
 	if not LocalForge.is_local(ForgeApi.base_url):
 		return false
-	var script := LocalForge.start_script()
-	if script == "":
-		return false
+	# Started already at app launch (main.gd)? Then only wait for it.
+	if not LocalForge.recently_started():
+		var script := LocalForge.start_script()
+		if script == "":
+			return false
+		if LocalForge.start(script) < 0:
+			return false
+		LocalForge.started_msec = Time.get_ticks_msec()
 	_autostart_tried = true
-	if LocalForge.start(script) < 0:
-		return false
 	_submit.disabled = true
 	_set_waiting(true, "The Forge was not running, so it is starting now (ComfyUI and the server). The first start can take a minute or two…")
 	for i in 90:

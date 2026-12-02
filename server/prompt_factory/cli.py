@@ -603,6 +603,12 @@ def cmd_serve(args) -> int:
     else:
         print("  Tip: for access from other devices, install Tailscale and set serve.host: auto")
     print("Comfy backend:", cfg["paths"].get("comfy_url"))
+    try:
+        from prompt_factory.comfy_autostart import ensure_running
+
+        print("ComfyUI:", ensure_running(cfg))
+    except Exception as e:  # noqa: BLE001 - never stop the server for this
+        print(f"ComfyUI autostart skipped: {e}")
     from prompt_factory.web.app import run_server
 
     run_server(host=host, port=port, config_path=getattr(args, "config", None))

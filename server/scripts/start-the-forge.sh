@@ -15,14 +15,13 @@ COMFY_START="$(get comfy_start)"
 FORGE_URL="$(get forge_url)"; FORGE_URL="${FORGE_URL:-http://127.0.0.1:7860}"
 mkdir -p "$SERVER/data"
 
-# 1. ComfyUI (only one the installer made has a start script)
-if [ -n "$COMFY_START" ] && [ -x "$COMFY_START" ] && ! up "$COMFY_URL/system_stats"; then
-    nohup "$COMFY_START" >> "$SERVER/data/comfyui.log" 2>&1 &
-fi
-
-# 2. The Forge server
 if ! up "$FORGE_URL"; then
+    # The server starts ComfyUI itself when it starts (prompt_factory/comfy_autostart.py),
+    # so only one of them ever starts it.
     nohup "$SERVER/start-forge.sh" >> "$SERVER/data/forge.log" 2>&1 &
+elif [ -n "$COMFY_START" ] && [ -x "$COMFY_START" ] && ! up "$COMFY_URL/system_stats"; then
+    # The server already runs, but ComfyUI does not (closed or crashed): start it.
+    nohup "$COMFY_START" >> "$SERVER/data/comfyui.log" 2>&1 &
 fi
 
 # 3. The browser, once the server answers (first start can take a minute)

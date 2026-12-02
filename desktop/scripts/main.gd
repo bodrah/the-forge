@@ -83,6 +83,8 @@ func _ready() -> void:
 	get_tree().set_auto_accept_quit(false)
 	get_tree().root.close_requested.connect(_begin_close)
 	_show_splash("Starting…")
+	# The server is on this PC? Start The Forge and ComfyUI if they are not running.
+	preload("res://scripts/local_forge.gd").launch_check(ForgeApi.base_url)
 	ForgeApi.auth_lost.connect(_on_auth_lost)
 	_boot()
 
@@ -109,6 +111,9 @@ func _begin_close() -> void:
 		return
 	_closing = true
 	_show_splash("Closing…")
+	# Windows: the app is the on/off switch. Closing it stops The Forge and
+	# ComfyUI on this PC (only the ones of this install; see Stop-TheForge.ps1).
+	preload("res://scripts/local_forge.gd").stop_on_close(ForgeApi.base_url)
 	_hide_extra_windows(get_tree().root)
 	await RenderingServer.frame_post_draw
 	if is_inside_tree():

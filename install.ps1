@@ -15,15 +15,15 @@
       3. Finds the graphics card and its VRAM, then installs ComfyUI with a
          template that fits it (NVIDIA CUDA with low-VRAM settings, AMD ROCm,
          DirectML or CPU). A ComfyUI you already have is used instead.
-      4. Puts a "The Forge" icon on the desktop: it starts everything and
-         opens the browser.
+      4. Installs the desktop app and puts a "The Forge" icon on the desktop.
+         Opening it starts everything in the background; closing it stops it.
 
     It asks two things at most: press Enter to start, and which drive (default C:).
 
     Settings (optional environment variables):
       FORGE_DIR        where to put The Forge     (default: %USERPROFILE%\TheForge)
       FORGE_ADVANCED   set to 1 for every question (keys, folders, templates)
-      FORGE_DESKTOP    set to 1 to also install the desktop app
+      FORGE_DESKTOP    set to 0 to skip the desktop app (the icon then opens the browser)
       FORGE_REPO       GitHub owner/name          (default: bodrah/the-forge)
       FORGE_BRANCH     branch to install          (default: main)
 #>
@@ -153,7 +153,9 @@ function Get-ForgeCode {
     return $root
 }
 
-# ── desktop app (optional) ───────────────────────────────────────────────
+# ── desktop app ──────────────────────────────────────────────────────────
+# On Windows the desktop app is the on/off switch: opening it starts The Forge
+# and ComfyUI (hidden), closing it stops them. Returns the exe, or '' if missing.
 function Install-Desktop {
     param([string]$Root)
     Write-Step "Desktop app (The Forge Desk)"
@@ -162,12 +164,19 @@ function Install-Desktop {
     $exe = Join-Path $dir 'ForgeDesk.exe'
     try {
         Invoke-WebRequest "https://github.com/$Repo/releases/latest/download/ForgeDesk-windows.exe" -OutFile "$exe.part"
+        if (Test-Path -LiteralPath $exe) {
+            # a running copy can be renamed, not overwritten
+            Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
+            Rename-Item -LiteralPath $exe -NewName 'ForgeDesk.exe.old' -ErrorAction SilentlyContinue
+        }
         Move-Item "$exe.part" $exe -Force
-        New-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge Desk.lnk') $exe '' $dir $exe
-        Write-Ok "installed: Start menu > The Forge > The Forge Desk"
+        Write-Ok "desktop app installed"
+        return $exe
     } catch {
         Remove-Item "$exe.part" -Force -ErrorAction SilentlyContinue
-        Write-Warn "no desktop app in the latest release yet (desktop\README.md shows how to build it)"
+        if (Test-Path -LiteralPath $exe) { Write-Warn "could not get the newest desktop app; keeping the one already there"; return $exe }
+        Write-Warn "could not get the desktop app; the icon opens The Forge in the browser instead"
+        return ''
     }
 }
 
@@ -193,30 +202,41 @@ if (-not $Advanced) { $a += '-Quick' }
 & powershell.exe @a
 if ($LASTEXITCODE -ne 0) { throw "The setup stopped (exit code $LASTEXITCODE). Run the same command again to continue." }
 
-# One icon that starts everything.
+# One icon. With the desktop app: the app (it starts and stops everything).
+# Without it: the starter, which opens the browser.
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $startArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $server 'scripts\Start-TheForge.ps1')`""
 $icon = Join-Path $root 'art\forge.ico'
-New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'The Forge.lnk') $ps $startArgs $server $icon
-New-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge.lnk') $ps $startArgs $server $icon
+$app = ''
+if ($env:FORGE_DESKTOP -ne '0') { $app = Install-Desktop $root }
+
+# Older installs started The Forge at every login. The app does that job now.
+Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'The Forge.lnk') -Force -ErrorAction SilentlyContinue
+
+$lnks = @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'The Forge.lnk'),
+          (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge.lnk'))
+foreach ($l in $lnks) {
+    if ($app) { New-Shortcut $l $app '' (Split-Path $app) $icon }
+    else { New-Shortcut $l $ps $startArgs $server $icon }
+}
+Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'The Forge\The Forge Desk.lnk') -Force -ErrorAction SilentlyContinue
 Write-Ok "a 'The Forge' icon is on the desktop and in the Start menu"
 
-# Start by itself at every Windows login (minimized, no browser), so it is
-# always there. To stop that: delete "The Forge" from the Startup folder
-# (Win+R, type shell:startup).
-New-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'The Forge.lnk') $ps "$startArgs -NoBrowser" $server $icon
-Write-Ok "The Forge starts by itself when you log in to Windows"
-
-if ($env:FORGE_DESKTOP -eq '1' -or ($Advanced -and (Ask-YesNo "Install the desktop app too?" 'n'))) { Install-Desktop $root }
-
-# Start it now: ComfyUI, the server, then the browser.
-Start-Process -FilePath $ps -ArgumentList $startArgs -WorkingDirectory $server
+# Start it now.
+if ($app) { Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) }
+else { Start-Process -FilePath $ps -ArgumentList $startArgs -WorkingDirectory $server }
 
 Write-Step "All done"
 Write-Host ""
-Write-Host "  The Forge is starting now. Your browser opens it in a minute or two."
-Write-Host "  The first visit asks you to make your own login (name + password)."
-Write-Host "  From now on it starts by itself when you log in. The " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " icon opens it."
+if ($app) {
+    Write-Host "  The Forge is opening now. Next time: double-click " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " on the desktop."
+    Write-Host "  Opening the app starts everything in the background; closing the app stops it."
+    Write-Host "  The first start takes a minute or two. Then make your own login (name + password)."
+} else {
+    Write-Host "  The Forge is starting now. Your browser opens it in a minute or two."
+    Write-Host "  The first visit asks you to make your own login (name + password)."
+    Write-Host "  Next time: double-click " -NoNewline; Write-Host "The Forge" -ForegroundColor White -NoNewline; Write-Host " on the desktop."
+}
 Write-Host ""
 Write-Host "  Picture models are not included. Put your model files (.safetensors) in:"
 if (Test-Path -LiteralPath ([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))) { Write-Host "      $([IO.Path]::Combine($root, 'ComfyUI', 'models', 'checkpoints'))" -ForegroundColor White }
