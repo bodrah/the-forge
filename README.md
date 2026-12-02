@@ -121,7 +121,7 @@ The installer does not ask for them; you add them in The Forge.
 **Get a CivitAI API key**
 
 1. Make a free account at <https://civitai.com>.
-2. Open <https://civitai.com/user/account>.
+2. Open <https://civitai.com/user/account/security>.
 3. Scroll to **API Keys**, click **Add API key**, give it any name, then copy the key.
 
 **Get a Hugging Face token**
