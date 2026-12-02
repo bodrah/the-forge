@@ -605,7 +605,7 @@ def cmd_serve(args) -> int:
     serve = cfg.get("serve") or {}
     host = _resolve_serve_host(cfg, getattr(args, "host", None))
     port = int(args.port if getattr(args, "port", None) is not None else serve.get("port", 7860))
-    print(f"Prompt Factory UI → http://{host}:{port}")
+    print(f"The Forge -> http://{host}:{port}")
     if host not in ("127.0.0.1", "localhost", "0.0.0.0"):
         print("  (bound for private remote access — e.g. Tailscale tailnet)")
     else:
@@ -915,7 +915,21 @@ def cmd_smoke(args) -> int:
     return 0 if rep.ok else 0  # doctor warn should not fail smoke always
 
 
+def _utf8_output() -> None:
+    """Write output as UTF-8, and never crash on a sign the output cannot hold.
+
+    Started hidden on Windows, the output goes to a log file in the old Windows
+    code page (cp1252). It has no "→", so one print stopped the whole server.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - no stream (pythonw) or not reconfigurable
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

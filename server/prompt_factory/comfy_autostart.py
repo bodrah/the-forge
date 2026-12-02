@@ -54,11 +54,14 @@ def ensure_running(cfg: dict | None = None) -> str:
     MARK.write_text(str(time.time()), encoding="utf-8")
     folder = str(Path(start).parent)
     log = open(SERVER_DIR / "data" / "comfyui.log", "ab")  # noqa: SIM115 - handed to the child
+    # Its output goes to a log file: make it UTF-8, or a sign the old Windows
+    # code page does not have (like "→") can stop ComfyUI.
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8:replace")
     if os.name == "nt":
         # Hidden: no window to close by mistake. CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP.
-        subprocess.Popen(["cmd", "/c", start], cwd=folder, stdout=log, stderr=subprocess.STDOUT,
+        subprocess.Popen(["cmd", "/c", start], cwd=folder, stdout=log, stderr=subprocess.STDOUT, env=env,
                          stdin=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000200, close_fds=True)
     else:
-        subprocess.Popen([start], cwd=folder, stdout=log, stderr=subprocess.STDOUT,
+        subprocess.Popen([start], cwd=folder, stdout=log, stderr=subprocess.STDOUT, env=env,
                          stdin=subprocess.DEVNULL, start_new_session=True)
     return "ComfyUI is starting in the background (log: server/data/comfyui.log)"

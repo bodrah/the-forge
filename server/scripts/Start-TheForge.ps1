@@ -16,6 +16,11 @@ $cfg = if (Test-Path $launch) { Get-Content $launch -Raw | ConvertFrom-Json } el
 $comfyUrl = if ($cfg -and $cfg.comfy_url) { $cfg.comfy_url } else { 'http://127.0.0.1:8188' }
 $forgeUrl = if ($cfg -and $cfg.forge_url) { $cfg.forge_url } else { 'http://127.0.0.1:7860' }
 $py = Join-Path $server '.venv\Scripts\python.exe'
+# Hidden programs write their output to log files. Make Python (the server and
+# ComfyUI) write them as UTF-8: the old Windows code page has no signs like "→",
+# and one such sign in a print stopped the whole server.
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8:replace'
 
 function Test-Up([string]$Url) {
     try { Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3 | Out-Null; return $true } catch { return $false }
