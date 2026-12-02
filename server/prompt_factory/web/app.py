@@ -8220,7 +8220,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "    time.sleep(0.5)\n"
             "time.sleep(1.0)\n"
             "if os.name=='nt':\n"
-            "    subprocess.Popen(cmd, cwd=cwd, creationflags=0x00000010)\n"
+            "    # hidden (CREATE_NO_WINDOW): no window to close by mistake; output in data/forge.log\n"
+            "    log=open(os.path.join(cwd,'data','forge.log'),'ab')\n"
+            "    subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=0x08000000)\n"
             "else:\n"
             "    subprocess.Popen(cmd, cwd=cwd, start_new_session=True)\n"
         )

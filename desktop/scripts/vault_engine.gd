@@ -1,11 +1,12 @@
 extends VBoxContainer
 ## Settings ▸ "The Engine Room": the Vault parts the app was missing.
+## • Update The Forge: check GitHub, update (server, web page, this app), restart.
 ## • Forge API keys: make / list / revoke (owner only; the full key shows once).
 ## • Qwen (the Forge's prompt LLM): start, stop, unload (free VRAM), resurrect.
 ## • Preflight: check the files a model family needs; self-heal copies local ones.
 ## • Resources: VRAM / RAM / CPU now.
-## Restarting the Forge or the engine is left out ON PURPOSE: the web's restart
-## has no busy check, and you do not want restarts while work is queued.
+## The only restart here is the one after an update, and it asks first (a picture
+## being made is stopped; waiting jobs stay in the queue).
 
 const UI = preload("res://scripts/ui_kit.gd")
 const Art = preload("res://scripts/forge_art.gd")
@@ -21,10 +22,33 @@ var llm_log: Label
 var pf_profile: OptionButton
 var pf_out: TextEdit
 var res_out: Label
+var upd_status: Label
+var upd_changes: Label
+var upd_log: Label
+var upd_run: Button
+var upd_restart: Button
+var _upd_checked := false
 
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 12)
+	# ── Update The Forge ──
+	var u := UI.section(self, "🔄 Update The Forge")
+	u.add_child(UI.hint("Gets the newest version from GitHub: the server, the web page and this app. Your settings, keys, pictures and models stay as they are."))
+	var ur := UI.row(u)
+	ur.add_child(UI.button("Check GitHub", check_update))
+	upd_run = UI.primary(UI.button("Update now", _run_update))
+	upd_run.disabled = true
+	ur.add_child(upd_run)
+	upd_restart = UI.primary(UI.button("↻ Restart to finish", _restart_after_update))
+	upd_restart.visible = false
+	ur.add_child(upd_restart)
+	upd_status = UI.hint("")
+	u.add_child(upd_status)
+	upd_changes = UI.hint("")
+	u.add_child(upd_changes)
+	upd_log = UI.hint("")
+	u.add_child(upd_log)
 	# ── Forge API keys ──
 	var k := UI.section(self, "🔑 Forge API keys")
 	k.add_child(UI.hint("A secret key lets a program send prompts to the Forge without a browser (header: Authorization: Bearer fk_…). A key can only queue Quick Conjure work, read the queue and remove a waiting job. The full key shows ONCE — copy it then."))
@@ -92,6 +116,99 @@ func opened() -> void:
 	refresh_keys()
 	refresh_llm()
 	refresh_resources()
+	if not _upd_checked:
+		_upd_checked = true
+		check_update()
+
+
+# ── Update The Forge ──────────────────────────────────────────────────────
+func check_update() -> void:
+	upd_status.text = "Asking GitHub…"
+	var res: Dictionary = await ForgeApi.request("GET", "/api/forge/update/check")
+	if not is_inside_tree():
+		return
+	if not res.ok or typeof(res.json) != TYPE_DICTIONARY:
+		upd_status.text = "Could not check: " + str(res.get("error", "")) \
+			+ " (an older Forge cannot update itself: run the install command once)."
+		upd_run.disabled = true
+		return
+	var j: Dictionary = res.json
+	upd_status.text = update_status_text(j)
+	var lines: Array = []
+	for c in j.get("changes", []):
+		lines.append("• " + str(c))
+	upd_changes.text = "\n".join(lines)
+	upd_run.disabled = not bool(j.get("ok", false)) or bool(j.get("up_to_date", false))
+
+
+static func update_status_text(j: Dictionary) -> String:
+	if not bool(j.get("ok", false)):
+		return str(j.get("error", "GitHub could not be reached."))
+	var here := str(j.get("local", "")).substr(0, 7)
+	var there := str(j.get("remote", "")).substr(0, 7)
+	if bool(j.get("up_to_date", false)):
+		return "✓ You have the newest version (%s)." % here
+	var n := int(j.get("behind_by", 0))
+	var what := ("%d change%s" % [n, "" if n == 1 else "s"]) if n > 0 else "A newer version"
+	return "New: %s on GitHub. This copy: %s, GitHub: %s." % [what, here if here != "" else "unknown", there]
+
+
+func _run_update() -> void:
+	upd_run.disabled = true
+	upd_restart.visible = false
+	upd_log.text = ""
+	upd_status.text = "Updating… The Forge keeps working meanwhile."
+	var res: Dictionary = await ForgeApi.request("POST", "/api/forge/update/run", {})
+	if not is_inside_tree():
+		return
+	if not res.ok or not bool((res.json if typeof(res.json) == TYPE_DICTIONARY else {}).get("started", false)):
+		upd_status.text = "Could not start the update: " + str(res.get("error", "") if not res.ok else res.json.get("error", ""))
+		upd_run.disabled = false
+		return
+	while is_inside_tree():
+		await get_tree().create_timer(1.5).timeout
+		if not is_inside_tree():
+			return
+		var st: Dictionary = await ForgeApi.request("GET", "/api/forge/update/status")
+		if not st.ok or typeof(st.json) != TYPE_DICTIONARY:
+			continue
+		var log_lines: Array = st.json.get("log", [])
+		upd_log.text = "\n".join(log_lines)
+		if bool(st.json.get("running", false)):
+			continue
+		upd_changes.text = ""
+		if not bool(st.json.get("ok", false)):
+			upd_status.text = "✗ " + str(st.json.get("step", "The update stopped."))
+			upd_run.disabled = false
+			return
+		var restart := bool(st.json.get("restart_needed", false))
+		upd_status.text = "✓ Updated. Restart The Forge to use the new version." if restart else "✓ " + str(st.json.get("step", "Done."))
+		if "\n".join(log_lines).find("Desktop app updated") >= 0:
+			upd_status.text += " Close and reopen this app to use its new version."
+		upd_restart.visible = restart
+		return
+
+
+func _restart_after_update() -> void:
+	if desk and desk.has_method("confirm") and not await desk.confirm("Restart The Forge?",
+			"The new version starts in a moment. A picture being made right now is stopped; waiting jobs stay in the queue.",
+			"Restart", "Not now"):
+		return
+	upd_restart.disabled = true
+	upd_status.text = "Restarting The Forge… back in a moment."
+	await ForgeApi.request("POST", "/api/restart", {})
+	for i in 60:
+		await get_tree().create_timer(2.0).timeout
+		if not is_inside_tree():
+			return
+		var h: Dictionary = await ForgeApi.request("GET", "/api/health")
+		if h.ok:
+			upd_status.text = "✓ The Forge restarted with the new version."
+			upd_restart.visible = false
+			upd_restart.disabled = false
+			return
+	upd_restart.disabled = false
+	upd_status.text = "The Forge did not come back within 2 minutes. Close and reopen this app: it starts The Forge."
 
 
 # ── Keys ─────────────────────────────────────────────────────────────────

@@ -1115,6 +1115,10 @@ func _exercise_parity(desk) -> String:
 	if pft.find("⚠ Not ready") < 0 or pft.find("· missing vae") < 0 or pft.find("✓ CLIP: c.safetensors") < 0:
 		room.queue_free()
 		return "preflight text %s" % pft
+	var ut: String = room.update_status_text({"ok": true, "local": "1234567abc", "remote": "89abcdef00", "up_to_date": false, "behind_by": 3})
+	if ut.find("3 changes") < 0 or ut.find("1234567") < 0 or room.update_status_text({"ok": true, "up_to_date": true, "local": "abcdef1"}).find("newest") < 0:
+		room.queue_free()
+		return "update status text %s" % ut
 	var rt: String = room.resources_text({"vram_total_gb": 32.0, "cpu_pct": 12.5, "name": "main-pc", "nested": {}})
 	if rt.find("vram total gb: 32") < 0 or rt.find("cpu pct: 12.5") < 0 or rt.find("nested") >= 0:
 		room.queue_free()
