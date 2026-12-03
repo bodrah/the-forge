@@ -86,6 +86,8 @@ func _ready() -> void:
 		var ui_err := _exercise_ui(desk)
 		if ui_err == "":
 			ui_err = await _exercise_async()
+		if ui_err == "":
+			ui_err = await _exercise_vlist(desk)
 		if ui_err != "":
 			push_error(ui_err)
 			print("SELFTEST_FAIL ", ui_err)
@@ -523,24 +525,28 @@ func _exercise_ui(desk) -> String:
 	desk._note_finished(sample["jobs"])
 	desk.queue_panel.on_queue(sample)
 	desk.jail_panel.on_queue(sample)
-	if _live_children(desk.queue_panel.rows) != 3:
-		return "queue rows %d" % _live_children(desk.queue_panel.rows)
-	if _live_children(desk.jail_panel.rows) != 1:
-		return "jail rows %d" % _live_children(desk.jail_panel.rows)
+	desk.queue_panel.list.flush()
+	desk.jail_panel.list.flush()
+	if _live_children(desk.queue_panel.list.area) != 3:
+		return "queue rows %d" % _live_children(desk.queue_panel.list.area)
+	if _live_children(desk.jail_panel.list.area) != 1:
+		return "jail rows %d" % _live_children(desk.jail_panel.list.area)
 	if desk.queue_panel.hold_button.text != "Resume":
 		return "pause button is %s" % desk.queue_panel.hold_button.text
-	var held_row: Node = desk.queue_panel.rows.get_child(0)
+	var held_row: Node = desk.queue_panel.list.area.get_child(0)
 	sample["meta"]["paused"] = false
 	desk.queue_panel.on_queue(sample)
+	desk.queue_panel.list.flush()
 	if desk.queue_panel.hold_button.text != "Pause":
 		return "resume button is %s" % desk.queue_panel.hold_button.text
-	if desk.queue_panel.rows.get_child(0) != held_row:
+	if desk.queue_panel.list.area.get_child(0) != held_row:
 		return "pause redrew the queue"
 	if str(desk.queue_panel.summary.text).find("held") >= 0:
 		return "queue stayed held"
 	sample["meta"]["paused"] = true
 	desk.queue_panel.on_queue(sample)
-	if desk.queue_panel.rows.get_child(0) != held_row:
+	desk.queue_panel.list.flush()
+	if desk.queue_panel.list.area.get_child(0) != held_row:
 		return "resume redrew the queue"
 	if str(desk.jail_panel.summary.text).find("paused") < 0:
 		return "jail summary %s" % desk.jail_panel.summary.text
@@ -556,11 +562,13 @@ func _exercise_ui(desk) -> String:
 			released_job["status"] = "queued"
 			released_jobs[i] = released_job
 	desk._apply_queue_lists(released)
-	if _row_text(desk.jail_panel.rows).find("j1") >= 0:
+	desk.queue_panel.list.flush()
+	desk.jail_panel.list.flush()
+	if _row_text(desk.jail_panel.list.area).find("j1") >= 0:
 		return "released job stayed in jail"
 	if str(desk.jail_panel.summary.text).find("empty") < 0:
 		return "jail summary after release %s" % desk.jail_panel.summary.text
-	if _row_text(desk.queue_panel.rows).find("j1") < 0:
+	if _row_text(desk.queue_panel.list.area).find("j1") < 0:
 		return "released job missing from queue"
 	if str(desk.queue_panel.summary.text).find("2 waiting") < 0:
 		return "queue summary after release %s" % desk.queue_panel.summary.text
@@ -894,10 +902,12 @@ func _exercise_queue(desk) -> String:
 	if not q.fail_label.visible or q.fail_label.text.find("out of memory") < 0:
 		return "failure banner hidden"
 	q.on_session({})
-	q._offset = 0
+	q._want_offset = 0
 	q._sig = ""
 	q.on_queue({"jobs": [{"id": "w1", "status": "queued", "label": "a", "place": 1}, {"id": "w2", "status": "queued", "label": "b", "place": 2}], "total": 2, "offset": 0, "limit": 100, "counts": {"queued": 2}, "meta": {}})
-	var row: Node = q.rows.get_child(0)
+	q.list.jump_to(0)
+	q.list.flush()
+	var row: Node = q.list.area.get_child(0)
 	if not _has_button(row, "⤒ Top"):
 		return "waiting row has no Top button"
 	var found_move := false
@@ -1351,34 +1361,36 @@ func _exercise_paging(desk) -> String:
 	if int(cut["counts"].get("jailed", 0)) != 3:
 		return "cut jail count"
 	var qp = desk.queue_panel
-	qp._offset = 0
+	qp._want_offset = 0
+	qp._sig = ""
 	desk._apply_queue_lists(big)
-	if _live_children(qp.rows) != 100:
-		return "queue page rows %d" % _live_children(qp.rows)
-	if qp.page_label.text != "Rows 1–100 of 251":
-		return "pager label %s" % qp.page_label.text
-	if not qp.next_button.visible or qp.next_button.disabled or not qp.prev_button.disabled:
-		return "pager buttons on page 1"
+	qp.list.jump_to(0)
+	qp.list.flush()
+	desk.jail_panel.list.flush()
+	var shown := _live_children(qp.list.area)
+	if shown < 5 or shown > 80:
+		return "queue list built %d rows (only the rows on screen)" % shown
+	if qp.list.of_label.text != "of 251":
+		return "list total %s" % qp.list.of_label.text
 	if str(qp.summary.text).find("250 waiting") < 0 or str(qp.summary.text).find("3 in jail") < 0:
 		return "big summary %s" % qp.summary.text
-	if _live_children(desk.jail_panel.rows) != 3:
-		return "jail page rows %d" % _live_children(desk.jail_panel.rows)
-	qp._offset = 100
+	if _live_children(desk.jail_panel.list.area) != 3:
+		return "jail rows %d" % _live_children(desk.jail_panel.list.area)
+	# A window that starts at row 100: row 100 is w99, place #100.
 	qp.on_queue(cut)
-	if _row_text(qp.rows.get_child(0)).find("w99") < 0 or _row_text(qp.rows.get_child(0)).find("#100") < 0:
-		return "page 2 first row %s" % _row_text(qp.rows.get_child(0))
-	var first_page: Dictionary = desk.cut_page(big, PackedStringArray(["running", "queued", "error"]), 0, 100)
-	qp.on_queue(first_page)
-	if _row_text(qp.rows.get_child(0)).find("w99") < 0:
-		return "an answer for a page the user left was drawn"
-	qp._offset = 200
-	qp.on_queue(desk.cut_page(big, PackedStringArray(["running", "queued", "error"]), 200, 100))
-	if _live_children(qp.rows) != 51 or not qp.next_button.disabled or qp.prev_button.disabled:
-		return "last page rows %d" % _live_children(qp.rows)
+	qp.list.jump_to(100)
+	qp.list.flush()
+	if _row_text(qp.list.area.get_child(0)).find("w99") < 0 or _row_text(qp.list.area.get_child(0)).find("#100") < 0:
+		return "row 100 is %s" % _row_text(qp.list.area.get_child(0))
+	# The line got shorter than where you were: the list goes to its new end
+	# and asks for the rows there.
 	var shrunk := {"jobs": [], "total": 50, "offset": 200, "limit": 100, "counts": {"queued": 50}, "meta": {}}
 	qp.on_queue(shrunk)
+	qp.list.flush()
+	if qp.list.first > maxi(0, 50 - qp.list._full_rows()):
+		return "list did not follow the shorter line (first row %d)" % qp.list.first
 	if qp.page_offset() != 0:
-		return "pager did not go back when the line got shorter (%d)" % qp.page_offset()
+		return "list did not ask for the rows of the shorter line (%d)" % qp.page_offset()
 	# Loading box: only over the page that is loading, never over the sidebar.
 	if desk._loading_box.get_parent() != desk.conjure.get_parent():
 		return "loading box is not in the page area"
@@ -1450,3 +1462,77 @@ func _update_and_retry() -> void:
 	if script != "":
 		LocalForge.start(script)
 	_splash_update.disabled = false
+
+
+## Queue + Jail as ONE long list (vlist.gd): 24,000 rows, only the ones on
+## screen are built; jumping outside the fetched window asks for a new one.
+func _exercise_vlist(desk) -> String:
+	desk._open_page("queue")
+	for _i in 3:
+		await get_tree().process_frame
+	var q = desk.queue_panel
+	var jobs: Array = []
+	for i in 200:
+		jobs.append({"id": "vj%d" % (12000 + i), "status": "queued", "kind": "quickgen", "label": "row %d" % (12000 + i), "images": 1, "place": 12001 + i})
+	q.on_queue({"jobs": jobs, "total": 24000, "offset": 12000, "limit": 200, "counts": {"queued": 24000}, "meta": {}})
+	q.list.jump_to(12010)
+	q.list.flush()
+	var built: int = q.list._rows.size()
+	if built < 1 or built > 80 or built > q.list.visible_count():
+		return "vlist built %d rows for %d on screen" % [built, q.list.visible_count()]
+	if q.list.first != 12010:
+		return "vlist first row %d" % q.list.first
+	var top: Control = q.list._rows[0]
+	var found := false
+	for n in top.find_children("*", "Label", true, false):
+		if (n as Label).text == "vj12010":
+			found = true
+	if not found:
+		return "vlist top row is not vj12010: %s | win %d+%d" % [_row_text(top), q._win_offset, q._win_rows.size()]
+	if q.list.of_label.text != "of 24,000" or q.list.row_box.text != "12011":
+		return "vlist nav says %s / %s" % [q.list.row_box.text, q.list.of_label.text]
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.factor = 1.0
+	q.list._area_input(wheel)
+	q.list.flush()
+	if q.list.first != 12013:
+		return "vlist wheel moved to %d" % q.list.first
+	q.list.jump_to(99999)
+	q.list.flush()
+	if q.list.first + q.list._full_rows() != 24000:
+		return "vlist end shows from %d" % q.list.first
+	if q.page_offset() < 23000:
+		return "vlist did not ask for the end rows (%d)" % q.page_offset()
+	var loading := false
+	for n in (q.list._rows[0] as Control).find_children("*", "Label", true, false):
+		if (n as Label).text.contains("loading"):
+			loading = true
+	if not loading:
+		return "vlist rows outside the window are not marked loading"
+	# the answer for the end window arrives: real rows
+	var end_jobs: Array = []
+	for i in 200:
+		end_jobs.append({"id": "vj%d" % (23800 + i), "status": "queued", "kind": "quickgen", "label": "end %d" % i, "images": 1, "place": 23801 + i})
+	q.on_queue({"jobs": end_jobs, "total": 24000, "offset": 23800, "limit": 200, "counts": {"queued": 24000}, "meta": {}})
+	q.list.flush()
+	var last_row: Control = q.list._rows[q.list._rows.size() - 1]
+	var last_ok := false
+	for n in last_row.find_children("*", "Label", true, false):
+		if (n as Label).text == "vj23999":
+			last_ok = true
+	if not last_ok:
+		return "vlist last row is not vj23999"
+	# Jail: empty list shows its empty line
+	desk._open_page("jail")
+	desk.jail_panel.on_queue({"jobs": [], "total": 0, "offset": 0, "limit": 200, "counts": {}, "meta": {}})
+	desk.jail_panel.list.flush()
+	var empty_ok := false
+	for n in desk.jail_panel.list.area.get_children():
+		if n is Label and (n as Label).text == "Nothing in jail.":
+			empty_ok = true
+	if not empty_ok:
+		return "jail empty line missing"
+	print("VLIST_OK rows built: %d (list %d px high) for 24,000 jobs" % [built, int(q.list.area.size.y)])
+	return ""

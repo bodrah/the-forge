@@ -4015,38 +4015,133 @@ function vqWaitingIds() {
   return (window.__vidq || []).filter((j) => j.status === "queued").map((j) => j.id);
 }
 
-// Long lists draw one page at a time: 18,000 rows in the page froze the browser.
-const Q_PAGE = 100;
-let _qPage = 0, _jPage = 0;
-/** "◀ Back · Rows 101–200 of 18,498 · Next ▶" above a long list. */
-function _qPager(listEl, id, total, page, onTurn) {
-  let bar = document.getElementById(id);
-  if (!bar && listEl && listEl.parentNode) {
-    bar = document.createElement("div");
-    bar.id = id;
-    bar.className = "q-pager";
-    bar.style.cssText = "display:flex;gap:.5rem;align-items:center;margin:.35rem 0";
-    listEl.parentNode.insertBefore(bar, listEl);
+// Long lists are ONE list, even with 24,000 jobs: only the rows you can see
+// are drawn (plus a few above and below), so the page stays fast.
+// ⏮ Start, ⏭ End and the "Row N of M" box jump anywhere in the list.
+const _V_EXTRA = 12;      // rows drawn above and below the visible ones
+
+/** Show `items` in `el` as one scrolling list. drawRow(item, i) returns the HTML of ONE row. */
+function _vList(el, items, drawRow, opts) {
+  opts = opts || {};
+  let v = el.__v;
+  if (!v) {
+    v = el.__v = { pitch: 0, gap: 0, from: 0, to: 0, items: [] };
+    el.classList.add("q-vlist");
+    el.innerHTML = '<div class="q-vpad"><div class="q-vwin"></div></div>';
+    v.pad = el.firstElementChild;
+    v.win = v.pad.firstElementChild;
+    el.addEventListener("scroll", () => {
+      if (v.raf) return;
+      v.raf = requestAnimationFrame(() => { v.raf = 0; _vPaint(el, false); });
+    }, { passive: true });
+    // Shown again after another tab, a new window size or a new text size: measure the rows again.
+    if (window.ResizeObserver) new ResizeObserver(() => _vPaint(el, true)).observe(el);
+    if (opts.navId) _vNav(el, opts.navId);
   }
+  v.items = items || [];
+  v.drawRow = drawRow;
+  v.empty = opts.empty || "";
+  _vPaint(el, true);
+}
+
+function _vRows(v, a, b) {
+  let html = "";
+  for (let i = a; i < b; i++) html += v.drawRow(v.items[i], i);
+  return html;
+}
+
+/** Draw the rows that are on screen. force = the list itself changed: draw again and measure. */
+function _vPaint(el, force, again) {
+  const v = el.__v;
+  if (!v) return;
+  const n = v.items.length;
+  if (!n) {
+    if (force) {
+      v.pad.style.height = "";
+      v.win.style.position = "static";
+      v.win.style.transform = "";
+      v.win.innerHTML = v.empty;
+      v.from = v.to = 0;
+      _vNavPaint(el);
+    }
+    return;
+  }
+  v.win.style.position = "";
+  const pitch = v.pitch || 44;
+  const view = el.clientHeight || 600;
+  const top = el.scrollTop;
+  let from = Math.max(0, Math.floor(top / pitch) - _V_EXTRA);
+  const to = Math.min(n, Math.ceil((top + view) / pitch) + _V_EXTRA);
+  if (from >= to) from = Math.max(0, to - Math.ceil(view / pitch) - 2 * _V_EXTRA);
+  if (!force && from === v.from && to === v.to) return;
+  if (!force && v.win.childElementCount === v.to - v.from && from < v.to && to > v.from) {
+    // Keep the rows that stay on screen: a number being typed, or a row being dragged, survives a scroll.
+    for (let i = v.from; i < from; i++) v.win.firstElementChild.remove();
+    for (let i = to; i < v.to; i++) v.win.lastElementChild.remove();
+    if (from < v.from) v.win.insertAdjacentHTML("afterbegin", _vRows(v, from, v.from));
+    if (to > v.to) v.win.insertAdjacentHTML("beforeend", _vRows(v, v.to, to));
+  } else {
+    v.win.innerHTML = _vRows(v, from, to);
+  }
+  v.from = from;
+  v.to = to;
+  if (force && _vMeasure(el) && !again) { _vPaint(el, true, true); return; }   // the row size changed
+  const p = v.pitch || pitch;
+  v.pad.style.height = Math.max(0, n * p - v.gap) + "px";
+  v.win.style.transform = `translateY(${from * p}px)`;
+  _vNavPaint(el);
+}
+
+/** Measure the drawn rows; every row then gets the height of the tallest one. Returns true if it changed. */
+function _vMeasure(el) {
+  const v = el.__v;
+  el.style.removeProperty("--q-row-h");
+  let h = 0;
+  for (const r of v.win.children) h = Math.max(h, r.offsetHeight);
+  if (!h) {   // the tab is hidden: keep the old size until it shows again
+    if (v.pitch) el.style.setProperty("--q-row-h", (v.pitch - v.gap) + "px");
+    return false;
+  }
+  const gap = parseFloat(getComputedStyle(v.win).rowGap) || 0;
+  el.style.setProperty("--q-row-h", h + "px");
+  const changed = Math.abs(h + gap - v.pitch) > 0.5;
+  v.pitch = h + gap;
+  v.gap = gap;
+  return changed;
+}
+
+/** ⏮ Start · Row [N] of M · ⏭ End, above a long list. Type a row number and press Enter to jump. */
+function _vNav(el, id) {
+  const bar = document.createElement("div");
+  bar.id = id;
+  bar.className = "q-nav";
+  bar.innerHTML = '<button type="button" data-go="start">⏮ Start</button>' +
+    '<span>Row <input type="number" min="1" value="1" /> of <b></b></span>' +
+    '<button type="button" data-go="end">⏭ End</button>';
+  el.parentNode.insertBefore(bar, el);
+  el.__v.nav = bar;
+  const inp = bar.querySelector("input");
+  bar.querySelector('[data-go="start"]').onclick = () => { el.scrollTop = 0; };
+  bar.querySelector('[data-go="end"]').onclick = () => { el.scrollTop = el.scrollHeight; };
+  const go = () => {
+    const v = el.__v, k = parseInt(inp.value, 10);
+    if (k >= 1 && v.items.length) el.scrollTop = (Math.min(k, v.items.length) - 1) * (v.pitch || 44);
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); inp.blur(); } });
+  inp.addEventListener("change", go);
+}
+
+function _vNavPaint(el) {
+  const v = el.__v, bar = v && v.nav;
   if (!bar) return;
-  if (total <= Q_PAGE) { bar.style.display = "none"; bar.innerHTML = ""; return; }
-  const pages = Math.ceil(total / Q_PAGE);
-  const from = page * Q_PAGE + 1, to = Math.min(total, (page + 1) * Q_PAGE);
-  const html = `<button type="button" data-step="first"${page <= 0 ? " disabled" : ""}>⏮</button>` +
-    `<button type="button" data-step="-1"${page <= 0 ? " disabled" : ""}>◀ Back</button>` +
-    `<span class="hint">Rows ${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()}</span>` +
-    `<button type="button" data-step="1"${page >= pages - 1 ? " disabled" : ""}>Next ▶</button>` +
-    `<button type="button" data-step="last"${page >= pages - 1 ? " disabled" : ""}>⏭</button>`;
-  bar.style.display = "flex";
-  if (bar.__html === html) return;
-  bar.__html = html;
-  bar.innerHTML = html;
-  bar.querySelectorAll("button").forEach((b) => {
-    b.onclick = () => {
-      const s = b.dataset.step;
-      onTurn(s === "first" ? 0 : s === "last" ? pages - 1 : Math.min(pages - 1, Math.max(0, page + parseInt(s, 10))));
-    };
-  });
+  const n = v.items.length;
+  const long = n > 0 && n * (v.pitch || 44) > el.clientHeight + 4;
+  bar.style.display = long ? "" : "none";
+  if (!long) return;
+  const inp = bar.querySelector("input");
+  inp.max = String(n);
+  if (document.activeElement !== inp) inp.value = String(Math.min(n, Math.floor(el.scrollTop / (v.pitch || 44) + 0.01) + 1));
+  bar.querySelector("b").textContent = n.toLocaleString();
 }
 
 let _vqLanes = {};      // instance id -> display name, from /api/video/queue
@@ -10506,66 +10601,90 @@ function _qRowsBusy(rows) {
 }
 
 function _wireQueueReorder(rows) {
-  if (!_qCanReorder()) return;
-  rows.querySelectorAll("input.q-pos").forEach((inp) => {
-    const orig = inp.value;
-    inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); inp.blur(); }
-      if (e.key === "Escape") { inp.value = orig; inp.blur(); }
-    });
-    inp.addEventListener("change", () => {
-      const want = parseInt(inp.value, 10);
-      if (!(want >= 1) || String(want) === orig) { inp.value = orig; return; }
-      // Work out "which waiting job do I go in front of" here, so this also
-      // works against a server that only knows before_id. N = place in the
-      // WAITING line (1 = next up); past the end means last. Counted from the
-      // whole line, not just the rows on this page.
-      const others = vqWaitingIds().filter((id) => id !== inp.dataset.id);
-      _qMove({ job_id: inp.dataset.id, before_id: want <= others.length ? others[want - 1] : null });
-    });
-  });
-  const queuedRows = () => [...rows.querySelectorAll('.queue-row[draggable="true"]')];
-  const clearMarks = () => rows.querySelectorAll(".queue-row").forEach(
+  // Wired once on the list itself, so rows drawn later (when you scroll) work too.
+  if (!_qCanReorder() || rows.__reorderWired) return;
+  rows.__reorderWired = true;
+  const rowOf = (e) => {
+    const r = e.target && e.target.closest ? e.target.closest(".queue-row") : null;
+    return r && rows.contains(r) ? r : null;
+  };
+  const clearMarks = () => rows.querySelectorAll(".q-drop-before, .q-drop-after, .q-dragging").forEach(
     (r) => r.classList.remove("q-drop-before", "q-drop-after", "q-dragging"));
-  queuedRows().forEach((row) => {
-    row.addEventListener("dragstart", (e) => {
-      window.__qDrag = true;
-      row.classList.add("q-dragging");
-      e.dataTransfer.effectAllowed = "move";
-      try { e.dataTransfer.setData("text/plain", row.dataset.id); } catch (_) {}
+  const posOf = (e) => {
+    const t = e.target;
+    return t && t.matches && t.matches("input.q-pos") && rows.contains(t) ? t : null;
+  };
+  rows.addEventListener("keydown", (e) => {
+    const inp = posOf(e);
+    if (!inp) return;
+    if (e.key === "Enter") { e.preventDefault(); inp.blur(); }
+    if (e.key === "Escape") { inp.value = inp.defaultValue; inp.blur(); }
+  });
+  rows.addEventListener("change", (e) => {
+    const inp = posOf(e);
+    if (!inp) return;
+    const orig = inp.defaultValue;
+    const want = parseInt(inp.value, 10);
+    if (!(want >= 1) || String(want) === orig) { inp.value = orig; return; }
+    // Work out "which waiting job do I go in front of" here, so this also
+    // works against a server that only knows before_id. N = place in the
+    // WAITING line (1 = next up); past the end means last. Counted from the
+    // whole line, not just the rows drawn on screen.
+    const others = vqWaitingIds().filter((id) => id !== inp.dataset.id);
+    _qMove({ job_id: inp.dataset.id, before_id: want <= others.length ? others[want - 1] : null });
+  });
+  rows.addEventListener("dragstart", (e) => {
+    const row = rowOf(e);
+    if (!row || !row.matches('[draggable="true"]')) return;
+    window.__qDrag = true;
+    row.classList.add("q-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    try { e.dataTransfer.setData("text/plain", row.dataset.id); } catch (_) {}
+  });
+  rows.addEventListener("dragend", () => { window.__qDrag = false; clearMarks(); });
+  // A row dragged off screen is no longer drawn, so its "drag ended" can be lost.
+  // The first mouse move after the drag clears it.
+  document.addEventListener("mousemove", (e) => {
+    if (window.__qDrag && !e.buttons) { window.__qDrag = false; clearMarks(); }
+  }, { passive: true });
+  rows.addEventListener("dragover", (e) => {
+    if (!window.__qDrag) return;
+    // Near the top or bottom edge: scroll the list, so a row can go anywhere in it.
+    const box = rows.getBoundingClientRect(), edge = 48;
+    if (e.clientY < box.top + edge) rows.scrollTop -= Math.ceil((box.top + edge - e.clientY) / 2);
+    else if (e.clientY > box.bottom - edge) rows.scrollTop += Math.ceil((e.clientY - (box.bottom - edge)) / 2);
+    const row = rowOf(e);
+    if (!row || !row.matches('[draggable="true"]')) return;
+    e.preventDefault();
+    const r = row.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    rows.querySelectorAll(".q-drop-before, .q-drop-after").forEach((x) => {
+      if (x !== row) x.classList.remove("q-drop-before", "q-drop-after");
     });
-    row.addEventListener("dragend", () => { window.__qDrag = false; clearMarks(); });
-    row.addEventListener("dragover", (e) => {
-      if (!window.__qDrag || !row.matches('[draggable="true"]')) return;
-      e.preventDefault();
-      const r = row.getBoundingClientRect();
-      const after = e.clientY > r.top + r.height / 2;
-      rows.querySelectorAll(".queue-row").forEach((x) => {
-        if (x !== row) x.classList.remove("q-drop-before", "q-drop-after");
-      });
-      row.classList.toggle("q-drop-after", after);
-      row.classList.toggle("q-drop-before", !after);
-    });
-    row.addEventListener("drop", (e) => {
-      e.preventDefault();
-      const dragId = e.dataTransfer.getData("text/plain");
-      const r = row.getBoundingClientRect();
-      const after = e.clientY > r.top + r.height / 2;
-      clearMarks();
-      if (!dragId || dragId === row.dataset.id) { window.__qDrag = false; return; }
-      let before = null;
-      if (after) {
-        // the next waiting job that is not the one being moved — from the whole
-        // line, so dropping below the last row of a page does not send it to the end
-        const ids = vqWaitingIds();
-        const i = ids.indexOf(row.dataset.id);
-        const nxt = i >= 0 ? ids.slice(i + 1).find((x) => x !== dragId) : null;
-        before = nxt || null;
-      } else {
-        before = row.dataset.id;
-      }
-      _qMove({ job_id: dragId, before_id: before });
-    });
+    row.classList.toggle("q-drop-after", after);
+    row.classList.toggle("q-drop-before", !after);
+  });
+  rows.addEventListener("drop", (e) => {
+    const row = rowOf(e);
+    if (!row) return;
+    e.preventDefault();
+    const dragId = e.dataTransfer.getData("text/plain");
+    const r = row.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    clearMarks();
+    if (!dragId || dragId === row.dataset.id) { window.__qDrag = false; return; }
+    let before = null;
+    if (after) {
+      // the next waiting job that is not the one being moved — from the whole
+      // line, so dropping below the last drawn row does not send it to the end
+      const ids = vqWaitingIds();
+      const i = ids.indexOf(row.dataset.id);
+      const nxt = i >= 0 ? ids.slice(i + 1).find((x) => x !== dragId) : null;
+      before = nxt || null;
+    } else {
+      before = row.dataset.id;
+    }
+    _qMove({ job_id: dragId, before_id: before });
   });
 }
 
@@ -10809,6 +10928,123 @@ document.addEventListener("pf:instance-changed", (ev) => {
   qgPaintBoxViews(); qgApplyBoxToCkptList();
 });
 
+/** One Queue row. `x` is [job, place in the waiting line]. */
+function _qRowHtml(x) {
+  const [j, place] = x;
+  const kind = _QKIND[j.kind] || j.kind || "job";
+  const lane = (_vqMulti && j.instance && _vqLanes[j.instance])
+    ? `<span class="vq-lane">${escapeHtml(_vqLanes[j.instance])}</span>` : "";
+  let state, btn;
+  if (j.status === "running") {
+    state = '<span style="color:var(--accent)">⚡ rendering</span>';
+    btn = `<button type="button" class="danger q-btn" data-id="${escapeHtml(j.id)}" data-act="cancel">🛑 Cancel</button>`;
+  } else if (j.status === "queued") {
+    state = _qCanReorder()
+      ? `waiting <span class="q-grip" title="Drag to reorder">⠿</span> #<input type="number" ` +
+        `class="q-pos" min="1" value="${place}" data-id="${escapeHtml(j.id)}" ` +
+        `title="Place in line. Type a number and press Enter. 1 = next up (the running one is never bumped)." />`
+      : `waiting #${place}`;
+    btn = `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Remove</button>`;
+  } else {
+    state = `<span style="color:var(--danger)">☠ failed${j.error ? ": " + escapeHtml(String(j.error).slice(0, 60)) : ""}</span>`;
+    btn = `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="retry">↻ Retry</button>` +
+          `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Dismiss</button>`;
+  }
+  // How many pictures THIS row makes. Silent when it is just one.
+  const nImg = Math.max(1, parseInt(j.images, 10) || 1);
+  const qty = nImg > 1
+    ? `<span class="q-qty" title="${nImg} pictures in this one job">×${nImg}</span>`
+    : "";
+  const drag = (j.status === "queued" && _qCanReorder()) ? ` draggable="true"` : "";
+  const selBox = (j.status === "queued" && _qCanReorder())
+    ? `<input type="checkbox" class="q-sel" data-id="${escapeHtml(j.id)}"${_qSelSet().has(j.id) ? " checked" : ""} ` +
+      `title="Tick to select. Shift-click another box to tick everything between." /> `
+    : "";
+  return `<div class="queue-row" data-id="${escapeHtml(j.id)}"${drag}>
+    <span class="q-id">${selBox}${escapeHtml(j.id)}</span>
+    <span class="q-kind">${kind}${qty}</span>
+    <span class="q-label" title="${escapeHtml(String(j.label || ""))}">${escapeHtml(String(j.label || "").slice(0, 70))}</span>
+    <span class="q-state">${state} ${lane}</span>
+    <span class="q-act">${btn}</span>
+  </div>`;
+}
+
+/** Clicks in the Queue list. Wired once on the list itself, so rows drawn later work too. */
+function _qWireRows(rows) {
+  if (rows.__qRowsWired) return;
+  rows.__qRowsWired = true;
+  rows.addEventListener("click", async (ev) => {
+    const b = ev.target.closest && ev.target.closest(".q-btn");
+    if (b && rows.contains(b)) {
+      ev.stopPropagation();
+      b.blur();
+      const id = b.dataset.id, act = b.dataset.act;
+      try {
+        if (act === "cancel") {
+          if (!(await skCancelGuard(
+            "Cancel the job that is rendering right now? Work already done on it is lost.",
+            "🛑 Cancel running job?"))) return;
+          await api("/api/gen/cancel", { method: "POST" });
+          try { await api("/api/ltx/cancel", { method: "POST", body: "{}" }); } catch (_) {}
+          skToast("Cancelling…", "ok");
+        } else if (act === "remove") {
+          await api(`/api/video/queue/${id}/remove`, { method: "POST" });
+          skToast(`${id} removed`, "ok");
+        } else if (act === "retry") {
+          const r = await api(`/api/video/queue/${id}/retry`, { method: "POST" });
+          skToast(`re-queued as ${r.retried_as || "?"}` + (r.resumed ? " - the held line was released" : ""), "ok");
+        }
+        vqInvalidate();          // show the change on the next poll, not 30 s later
+      } catch (err) {
+        skToast("Failed: " + err.message, "bad");
+      }
+      return;
+    }
+    // Click a row: a window with the positive prompt and nothing else.
+    // Click anywhere on the window (or press a key) and it goes away.
+    if (ev.target.closest("button, input, .q-grip, a")) return;
+    const row = ev.target.closest(".queue-row");
+    if (!row) return;
+    let text = "";
+    try {
+      const r = await api(`/api/video/queue/${row.dataset.id}/prompt`);
+      text = r.prompt || "";
+    } catch (e) { text = "Could not load the prompt: " + e.message; }
+    document.querySelectorAll(".q-promptwin").forEach((n) => n.remove());
+    const win = document.createElement("div");
+    win.className = "q-promptwin";
+    const box = document.createElement("div");
+    box.className = "q-promptbox";
+    const pre = document.createElement("div");
+    pre.className = "q-promptwin-text";
+    pre.textContent = text || "(no prompt saved for this job)";
+    box.appendChild(pre);
+    const foot = document.createElement("div");
+    foot.className = "q-promptfoot";
+    const cp = document.createElement("button");
+    cp.type = "button";
+    cp.textContent = "Copy prompt";
+    cp.disabled = !text;
+    cp.onclick = async (e) => {
+      e.stopPropagation();                 // copying must not close the window
+      await copyText(text);
+      cp.textContent = "Copied ✓";
+    };
+    foot.appendChild(cp);
+    box.appendChild(foot);
+    win.appendChild(box);
+    const close = () => { win.remove(); document.removeEventListener("keydown", onKey, true); };
+    // Ctrl+C / Ctrl+A must work in here, so only a plain key closes it.
+    const onKey = (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) close(); };
+    win.addEventListener("click", () => {
+      if (String(window.getSelection() || "")) return;   // finishing a text selection is not a close
+      close();
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(win);
+  });
+}
+
 function renderQueueTab() {
   const all = window.__vidq || [];
 
@@ -10893,127 +11129,17 @@ function renderQueueTab() {
     _qPaintBoxChips(live);
     const _qHide = (j) => !!(_vqMulti && _qBoxFilter && (j.instance || _vqDefaultLane) !== _qBoxFilter);
     const placed = live.map((j) => [j, j.status === "queued" ? ++pos : 0]).filter((x) => !_qHide(x[0]));
-    const pages = Math.max(1, Math.ceil(placed.length / Q_PAGE));
-    if (_qPage > pages - 1) _qPage = pages - 1;
-    _qPager(rows, "queuePager", placed.length, _qPage, (p) => { _qPage = p; renderQueueTab(); });
-    // Redraw only when the list, the page or the filter changed — not on every poll.
-    const sig = [_vqVersion, _qPage, _qBoxFilter, placed.length, live.length].join("|");
+    // Redraw only when the list or the filter changed — not on every poll.
+    const sig = [_vqVersion, _qBoxFilter, placed.length, live.length].join("|");
     if (rows.dataset.sig !== sig) {
-    rows.dataset.sig = sig;
-    rows.innerHTML = placed.length
-      ? placed.slice(_qPage * Q_PAGE, (_qPage + 1) * Q_PAGE).map(([j, place]) => {
-          const kind = _QKIND[j.kind] || j.kind || "job";
-          const lane = (_vqMulti && j.instance && _vqLanes[j.instance])
-            ? `<span class="vq-lane">${escapeHtml(_vqLanes[j.instance])}</span>` : "";
-          let state, btn;
-          if (j.status === "running") {
-            state = '<span style="color:var(--accent)">⚡ rendering</span>';
-            btn = `<button type="button" class="danger q-btn" data-id="${escapeHtml(j.id)}" data-act="cancel">🛑 Cancel</button>`;
-          } else if (j.status === "queued") {
-            state = _qCanReorder()
-              ? `waiting <span class="q-grip" title="Drag to reorder">⠿</span> #<input type="number" ` +
-                `class="q-pos" min="1" value="${place}" data-id="${escapeHtml(j.id)}" ` +
-                `title="Place in line. Type a number and press Enter. 1 = next up (the running one is never bumped)." />`
-              : `waiting #${place}`;
-            btn = `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Remove</button>`;
-          } else {
-            state = `<span style="color:var(--danger)">☠ failed${j.error ? ": " + escapeHtml(String(j.error).slice(0, 60)) : ""}</span>`;
-            btn = `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="retry">↻ Retry</button>` +
-                  `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Dismiss</button>`;
-          }
-          // How many pictures THIS row makes. Silent when it is just one.
-          const nImg = Math.max(1, parseInt(j.images, 10) || 1);
-          const qty = nImg > 1
-            ? `<span class="q-qty" title="${nImg} pictures in this one job">×${nImg}</span>`
-            : "";
-          const drag = (j.status === "queued" && _qCanReorder()) ? ` draggable="true"` : "";
-          const selBox = (j.status === "queued" && _qCanReorder())
-            ? `<input type="checkbox" class="q-sel" data-id="${escapeHtml(j.id)}"${_qSelSet().has(j.id) ? " checked" : ""} ` +
-              `title="Tick to select. Shift-click another box to tick everything between." /> `
-            : "";
-          return `<div class="queue-row" data-id="${escapeHtml(j.id)}"${drag}>
-            <span class="q-id">${selBox}${escapeHtml(j.id)}</span>
-            <span class="q-kind">${kind}${qty}</span>
-            <span class="q-label" title="${escapeHtml(String(j.label || ""))}">${escapeHtml(String(j.label || "").slice(0, 70))}</span>
-            <span class="q-state">${state} ${lane}</span>
-            <span class="q-act">${btn}</span>
-          </div>`;
-        }).join("")
-      : '<p class="hint">nothing waiting — the line is empty</p>';
-
-    rows.querySelectorAll(".q-btn").forEach((b) => {
-      b.onclick = async (ev) => {
-        ev.stopPropagation();
-        b.blur();
-        const id = b.dataset.id, act = b.dataset.act;
-        try {
-          if (act === "cancel") {
-            if (!(await skCancelGuard(
-              "Cancel the job that is rendering right now? Work already done on it is lost.",
-              "🛑 Cancel running job?"))) return;
-            await api("/api/gen/cancel", { method: "POST" });
-            try { await api("/api/ltx/cancel", { method: "POST", body: "{}" }); } catch (_) {}
-            skToast("Cancelling…", "ok");
-          } else if (act === "remove") {
-            await api(`/api/video/queue/${id}/remove`, { method: "POST" });
-            skToast(`${id} removed`, "ok");
-          } else if (act === "retry") {
-            const r = await api(`/api/video/queue/${id}/retry`, { method: "POST" });
-            skToast(`re-queued as ${r.retried_as || "?"}` + (r.resumed ? " - the held line was released" : ""), "ok");
-          }
-          vqInvalidate();          // show the change on the next poll, not 30 s later
-        } catch (err) {
-          skToast("Failed: " + err.message, "bad");
-        }
-      };
-    });
-    _wireQueueReorder(rows);
-    _qSelWire(rows);
-    // Click a row: a window with the positive prompt and nothing else.
-    // Click anywhere on the window (or press a key) and it goes away.
-    rows.onclick = async (ev) => {
-      if (ev.target.closest("button, input, .q-grip, a")) return;
-      const row = ev.target.closest(".queue-row");
-      if (!row) return;
-      let text = "";
-      try {
-        const r = await api(`/api/video/queue/${row.dataset.id}/prompt`);
-        text = r.prompt || "";
-      } catch (e) { text = "Could not load the prompt: " + e.message; }
-      document.querySelectorAll(".q-promptwin").forEach((n) => n.remove());
-      const win = document.createElement("div");
-      win.className = "q-promptwin";
-      const box = document.createElement("div");
-      box.className = "q-promptbox";
-      const pre = document.createElement("div");
-      pre.className = "q-promptwin-text";
-      pre.textContent = text || "(no prompt saved for this job)";
-      box.appendChild(pre);
-      const foot = document.createElement("div");
-      foot.className = "q-promptfoot";
-      const cp = document.createElement("button");
-      cp.type = "button";
-      cp.textContent = "Copy prompt";
-      cp.disabled = !text;
-      cp.onclick = async (e) => {
-        e.stopPropagation();                 // copying must not close the window
-        await copyText(text);
-        cp.textContent = "Copied ✓";
-      };
-      foot.appendChild(cp);
-      box.appendChild(foot);
-      win.appendChild(box);
-      const close = () => { win.remove(); document.removeEventListener("keydown", onKey, true); };
-      // Ctrl+C / Ctrl+A must work in here, so only a plain key closes it.
-      const onKey = (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) close(); };
-      win.addEventListener("click", () => {
-        if (String(window.getSelection() || "")) return;   // finishing a text selection is not a close
-        close();
-      });
-      document.addEventListener("keydown", onKey, true);
-      document.body.appendChild(win);
-    };
-    }   // end: redraw only when the signature changed
+      rows.dataset.sig = sig;
+      // Every tickable job in list order: Shift-click ranges reach rows that are not drawn.
+      rows.__vSelIds = _qCanReorder() ? placed.filter((x) => x[0].status === "queued").map((x) => x[0].id) : [];
+      _vList(rows, placed, _qRowHtml, { navId: "queueNav", empty: '<p class="hint">nothing waiting — the line is empty</p>' });
+      _qWireRows(rows);
+      _wireQueueReorder(rows);
+      _qSelWire(rows);
+    }
   }
 
   // ── recently finished
@@ -11063,30 +11189,32 @@ function _qSelPrune(all) {
 
 /** Wire the tick boxes in `rows`. Shift-click ticks (or un-ticks) everything between the last click and this one. */
 function _qSelWire(rows, set, lastKey, onChange) {
-  set = set || _qSelSet();
-  lastKey = lastKey || "__qSelLast";
-  onChange = onChange || _qSelButtons;
-  rows.querySelectorAll("input.q-sel").forEach((cb) => {
-    cb.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const boxes = [...rows.querySelectorAll("input.q-sel")];
-      const last = window[lastKey];
-      if (ev.shiftKey && last) {
-        const a = boxes.findIndex((x) => x.dataset.id === last);
-        const b = boxes.indexOf(cb);
-        if (a >= 0 && b >= 0) {
-          const lo = Math.min(a, b), hi = Math.max(a, b);
-          for (let i = lo; i <= hi; i++) {
-            boxes[i].checked = cb.checked;
-            if (cb.checked) set.add(boxes[i].dataset.id); else set.delete(boxes[i].dataset.id);
-          }
-        }
-      } else if (cb.checked) set.add(cb.dataset.id);
-      else set.delete(cb.dataset.id);
-      window[lastKey] = cb.dataset.id;
-      onChange();
-      cb.blur();          // a focused tick box would freeze the live list
-    });
+  // Wired once on the list itself, so rows drawn later work too. The range
+  // uses rows.__vSelIds (every tickable id in list order), not only the drawn boxes.
+  rows.__sel = { set: set || _qSelSet(), lastKey: lastKey || "__qSelLast", onChange: onChange || _qSelButtons };
+  if (rows.__selWired) return;
+  rows.__selWired = true;
+  rows.addEventListener("click", (ev) => {
+    const cb = ev.target;
+    if (!cb || !cb.matches || !cb.matches("input.q-sel") || !rows.contains(cb)) return;
+    ev.stopPropagation();
+    const { set, lastKey, onChange } = rows.__sel;
+    const id = cb.dataset.id;
+    const last = window[lastKey];
+    const ids = rows.__vSelIds || [];
+    const a = (ev.shiftKey && last) ? ids.indexOf(last) : -1;
+    const b = a >= 0 ? ids.indexOf(id) : -1;
+    if (a >= 0 && b >= 0) {
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      for (let i = lo; i <= hi; i++) {
+        if (cb.checked) set.add(ids[i]); else set.delete(ids[i]);
+      }
+      rows.querySelectorAll("input.q-sel").forEach((x) => { x.checked = set.has(x.dataset.id); });
+    } else if (cb.checked) set.add(id);
+    else set.delete(id);
+    window[lastKey] = id;
+    onChange();
+    cb.blur();          // a focused tick box would freeze the live list
   });
 }
 
@@ -11102,6 +11230,45 @@ async function _jailPost(url, body) {
     skToast("Jail: " + e.message, "bad");
     return null;
   }
+}
+
+/** One Jail row. */
+function _jRowHtml(j) {
+  const kind = _QKIND[j.kind] || j.kind || "job";
+  const lane = (_vqMulti && j.instance && _vqLanes[j.instance])
+    ? `<span class="vq-lane">${escapeHtml(_vqLanes[j.instance])}</span>` : "";
+  const nImg = Math.max(1, parseInt(j.images, 10) || 1);
+  const qty = nImg > 1 ? `<span class="q-qty">×${nImg}</span>` : "";
+  return `<div class="queue-row" data-id="${escapeHtml(j.id)}">
+    <span class="q-id"><input type="checkbox" class="q-sel" data-id="${escapeHtml(j.id)}"${_jSelSet().has(j.id) ? " checked" : ""} title="Tick to select. Shift-click another box to tick everything between." /> ${escapeHtml(j.id)}</span>
+    <span class="q-kind">${kind}${qty}</span>
+    <span class="q-label" title="${escapeHtml(String(j.label || ""))}">${escapeHtml(String(j.label || "").slice(0, 70))}</span>
+    <span class="q-state">🔒 jailed ${lane}</span>
+    <span class="q-act"><button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="release">↩ Release</button>` +
+    `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Cancel</button></span>
+  </div>`;
+}
+
+/** Release / Cancel buttons in the Jail list. Wired once on the list itself. */
+function _jWireRows(rows) {
+  if (rows.__jRowsWired) return;
+  rows.__jRowsWired = true;
+  rows.addEventListener("click", async (ev) => {
+    const b = ev.target.closest && ev.target.closest(".q-btn");
+    if (!b || !rows.contains(b)) return;
+    ev.stopPropagation();
+    b.blur();
+    const id = b.dataset.id;
+    if (b.dataset.act === "release") {
+      const r = await _jailPost("/api/video/queue/jail/release", { ids: [id] });
+      if (r) skToast(`${id} is back in the queue`, "ok");
+    } else {
+      await _jailPost(`/api/video/queue/${id}/remove`, {});
+      skToast(`${id} cancelled`, "ok");
+    }
+    _jSelSet().delete(id);
+    _qRefresh();
+  });
 }
 
 function renderJailTab() {
@@ -11133,48 +11300,15 @@ function renderJailTab() {
   const ra = $("#btnJailReleaseAll"); if (ra) ra.disabled = !jailed.length;
   const a = document.activeElement;
   if (a && rows.contains(a) && a.classList && a.classList.contains("q-sel")) return;   // mid-click: leave the list alone
-  const pages = Math.max(1, Math.ceil(jailed.length / Q_PAGE));
-  if (_jPage > pages - 1) _jPage = pages - 1;
-  _qPager(rows, "jailPager", jailed.length, _jPage, (p) => { _jPage = p; renderJailTab(); });
-  // Redraw only when the list or the page changed. Ticking a box calls this
-  // too (to update the button counts); the box itself already shows the tick.
-  const sig = [_vqVersion, _jPage, jailed.length].join("|");
+  // Redraw only when the list changed. Ticking a box calls this too (to update
+  // the button counts); the box itself already shows the tick.
+  const sig = [_vqVersion, jailed.length].join("|");
   if (rows.dataset.sig === sig) return;
   rows.dataset.sig = sig;
-  rows.innerHTML = jailed.length
-    ? jailed.slice(_jPage * Q_PAGE, (_jPage + 1) * Q_PAGE).map((j) => {
-        const kind = _QKIND[j.kind] || j.kind || "job";
-        const lane = (_vqMulti && j.instance && _vqLanes[j.instance])
-          ? `<span class="vq-lane">${escapeHtml(_vqLanes[j.instance])}</span>` : "";
-        const nImg = Math.max(1, parseInt(j.images, 10) || 1);
-        const qty = nImg > 1 ? `<span class="q-qty">×${nImg}</span>` : "";
-        return `<div class="queue-row" data-id="${escapeHtml(j.id)}">
-          <span class="q-id"><input type="checkbox" class="q-sel" data-id="${escapeHtml(j.id)}"${s.has(j.id) ? " checked" : ""} title="Tick to select. Shift-click another box to tick everything between." /> ${escapeHtml(j.id)}</span>
-          <span class="q-kind">${kind}${qty}</span>
-          <span class="q-label" title="${escapeHtml(String(j.label || ""))}">${escapeHtml(String(j.label || "").slice(0, 70))}</span>
-          <span class="q-state">🔒 jailed ${lane}</span>
-          <span class="q-act"><button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="release">↩ Release</button>` +
-          `<button type="button" class="q-btn" data-id="${escapeHtml(j.id)}" data-act="remove">✖ Cancel</button></span>
-        </div>`;
-      }).join("")
-    : '<p class="hint">nothing in jail</p>';
+  rows.__vSelIds = jailed.map((j) => j.id);
+  _vList(rows, jailed, _jRowHtml, { navId: "jailNav", empty: '<p class="hint">nothing in jail</p>' });
   _qSelWire(rows, s, "__jSelLast", renderJailTab);
-  rows.querySelectorAll(".q-btn").forEach((b) => {
-    b.onclick = async (ev) => {
-      ev.stopPropagation();
-      b.blur();
-      const id = b.dataset.id;
-      if (b.dataset.act === "release") {
-        const r = await _jailPost("/api/video/queue/jail/release", { ids: [id] });
-        if (r) skToast(`${id} is back in the queue`, "ok");
-      } else {
-        await _jailPost(`/api/video/queue/${id}/remove`, {});
-        skToast(`${id} cancelled`, "ok");
-      }
-      _jSelSet().delete(id);
-      _qRefresh();
-    };
-  });
+  _jWireRows(rows);
 }
 
 (function wireJailButtons() {

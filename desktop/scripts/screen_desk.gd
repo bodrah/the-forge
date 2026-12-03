@@ -81,7 +81,7 @@ var _seen_done: Dictionary = {}
 # Queue / Jail lists. A new server sends one page (/api/video/queue/page). An
 # old one only has the whole list (~5 MB at 18,000 jobs, many seconds), so the
 # app fetches that at most once a minute and cuts pages from its copy.
-const PAGE_SIZE := 100
+const PAGE_SIZE := 200
 const FULL_EVERY_MS := 60000
 const PROBE_EVERY_MS := 600000
 const LOADING_DELAY_MS := 300

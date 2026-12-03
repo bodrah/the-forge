@@ -2,6 +2,7 @@ extends Control
 
 const Art = preload("res://scripts/forge_art.gd")
 const Thumbs = preload("res://scripts/thumb_grid.gd")
+const VList = preload("res://scripts/vlist.gd")
 
 var desk: Control
 var summary: Label
@@ -10,19 +11,20 @@ var bar: ProgressBar
 var hold_button: Button
 var jail_sel: Button
 var jail_all: Button
-var rows: VBoxContainer
+var list: VList  # vlist.gd: one long list; only the rows on screen are built
 var selected: Dictionary = {}
-var page_label: Label
-var prev_button: Button
-var next_button: Button
 var _sig := ""
 var _meta: Dictionary = {}
 var _jailing := false
 var _render_value := 0.0
 var _render_text := ""
-# Paging: the list shows one page of rows. 18,000 rows as nodes froze the app.
-var _offset := 0
-var _limit := 100
+# One long list (vlist.gd): the desk fetches a window of rows around what is
+# on screen (page_offset). Rows outside the window show "loading…" for a moment.
+var _want_offset := 0       # the window the desk fetches next
+var _asked_at := -100000
+var _win_offset := 0        # the window we have
+var _win_rows: Array = []
+var _limit := 200
 var _total := 0
 # Progress board (same parts as the web Queue tab).
 var status_label: Label
@@ -154,30 +156,11 @@ func _ready() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(hint)
 
-	var pager := HBoxContainer.new()
-	pager.add_theme_constant_override("separation", 8)
-	box.add_child(pager)
-	prev_button = Button.new()
-	prev_button.text = "◀ Back"
-	prev_button.pressed.connect(func(): _turn(-1))
-	pager.add_child(prev_button)
-	page_label = Label.new()
-	page_label.add_theme_color_override("font_color", Art.MUTED)
-	pager.add_child(page_label)
-	next_button = Button.new()
-	next_button.text = "Next ▶"
-	next_button.pressed.connect(func(): _turn(1))
-	pager.add_child(next_button)
-	_paint_pager()
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_child(scroll)
-	rows = VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 4)
-	scroll.add_child(rows)
+	list = VList.new()
+	list.empty_text = "Nothing waiting."
+	list.row_for = _row_for
+	list.view_changed.connect(_on_view)
+	box.add_child(list)
 
 
 func setup(owner: Control) -> void:
@@ -307,7 +290,7 @@ func _load_preview(seq: int) -> void:
 
 
 func page_offset() -> int:
-	return _offset
+	return _want_offset
 
 
 ## `payload` is one page from the desk (has "total"), or an old-style full list.
@@ -351,50 +334,58 @@ func on_queue(payload: Dictionary) -> void:
 	hold_button.text = "Resume" if paused else "Pause"
 	_total = int(payload.get("total", jobs.size()))
 	_limit = maxi(1, int(payload.get("limit", _limit)))
-	if paged and int(payload.get("offset", 0)) != _offset:
-		_paint_pager()
-		return  # an answer for a page the user already left
-	if paged and _offset > 0 and _offset >= _total:
-		# The line got shorter than this page: go to the last page.
-		_offset = maxi(0, int(float(_total - 1) / float(_limit)) * _limit)
-		_paint_pager()
-		if desk:
-			desk.request_refresh(false)
-		return
-	_paint_pager()
-	var sig := "%d|" % _offset
+	var off := int(payload.get("offset", 0)) if paged else 0
+	var sig := "%d|%d|" % [off, _total]
 	for job in jobs:
 		sig += "%s:%s:%s:%s|" % [job.get("id", ""), job.get("status", ""), job.get("error", ""), job.get("place", "")]
-	if sig == _sig:
-		return
-	_sig = sig
-	_rebuild(jobs)
+	if sig != _sig:
+		_sig = sig
+		_win_offset = off
+		_win_rows = jobs
+		list.set_total(_total)
+		list.refresh()
+	_check_cover()
 
 
-func _turn(step: int) -> void:
-	var last := maxi(0, int(float(_total - 1) / float(_limit)) * _limit)
-	var next := clampi(_offset + step * _limit, 0, last)
-	if next == _offset:
+func _on_view(_first: int, _count: int) -> void:
+	_check_cover()
+
+
+## The rows on screen are not all in the window we have: ask the desk for a
+## window around them (a third above, the rest below).
+func _check_cover() -> void:
+	if list == null or _total <= 0:
 		return
-	_offset = next
-	_paint_pager()
+	var a: int = list.first
+	var b: int = mini(_total, a + list.visible_count())
+	if a >= _win_offset and b <= _win_offset + _win_rows.size():
+		return
+	var want := clampi(a - int(_limit / 3.0), 0, maxi(0, _total - _limit))
+	var now := Time.get_ticks_msec()
+	if want == _want_offset and now - _asked_at < 3000:
+		return  # already asked for this window
+	_want_offset = want
+	_asked_at = now
 	if desk:
-		desk.set_page_loading("queue", true, "Loading rows %s–%s…" % [_n(_offset + 1), _n(mini(_offset + _limit, _total))])
 		desk.request_refresh(false)
 
 
-func _paint_pager() -> void:
-	if page_label == null:
-		return
-	if _total <= 0:
-		page_label.text = ""
-	else:
-		page_label.text = "Rows %s–%s of %s" % [_n(_offset + 1), _n(mini(_offset + _limit, _total)), _n(_total)]
-	prev_button.disabled = _offset <= 0
-	next_button.disabled = _offset + _limit >= _total
-	var many := _total > _limit
-	prev_button.visible = many
-	next_button.visible = many
+func _row_for(i: int) -> Control:
+	var k := i - _win_offset
+	if k < 0 or k >= _win_rows.size():
+		return _loading_row(i)
+	return _build_row(_win_rows[k])
+
+
+## A row whose job is still on its way from the Forge (you scrolled fast).
+func _loading_row(i: int) -> Control:
+	var row := PanelContainer.new()
+	row.custom_minimum_size = Vector2(0, list.pitch - list.gap)
+	var label := Label.new()
+	label.text = "Row %s · loading…" % _n(i + 1)
+	label.add_theme_color_override("font_color", Art.MUTED)
+	row.add_child(label)
+	return row
 
 
 static func _n(value: int) -> String:
@@ -406,93 +397,78 @@ static func _n(value: int) -> String:
 	return ("-" if value < 0 else "") + digits + out
 
 
-func _rebuild(jobs: Array) -> void:
-	# Free now. queue_free keeps the old rows until the frame ends, and this
-	# list is large enough that the overlap passes Godot's RID cap and crashes.
-	for child in rows.get_children():
-		rows.remove_child(child)
-		child.free()
-	if jobs.is_empty():
-		var empty := Label.new()
-		empty.text = "Nothing waiting."
-		empty.add_theme_color_override("font_color", Art.MUTED)
-		rows.add_child(empty)
-		return
-	var place := 0
-	for job in jobs:
-		var id := str(job.get("id", ""))
-		var state := str(job.get("status", ""))
-		var row := PanelContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.gui_input.connect(_row_input.bind(id))
-		if state == "queued":
-			var at := int(job.get("place", place + 1))
-			row.set_drag_forwarding(_drag_get.bind(id, at, row), _drag_can.bind(id), _drag_drop.bind(id, at, row))
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 8)
-		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(line)
-		if state == "queued":
-			var tick := CheckBox.new()
-			tick.button_pressed = selected.has(id)
-			tick.toggled.connect(_tick.bind(id))
-			line.add_child(tick)
-			place += 1
-			# The server sends the true place in line; page 7 starts at 601.
-			if int(job.get("place", 0)) > 0:
-				place = int(job.get("place"))
-		var id_label := Label.new()
-		id_label.text = id
-		id_label.custom_minimum_size = Vector2(90, 0)
-		id_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		line.add_child(id_label)
-		var kind := Label.new()
-		kind.text = str(job.get("kind", "job"))
-		var images := maxi(1, int(job.get("images", 1)))
-		if images > 1:
-			kind.text += " ×%d" % images
-		kind.custom_minimum_size = Vector2(90, 0)
-		kind.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		line.add_child(kind)
-		var text := Label.new()
-		text.text = str(job.get("label", "")).substr(0, 80)
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text.clip_text = true
-		text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		line.add_child(text)
-		var state_label := Label.new()
-		state_label.custom_minimum_size = Vector2(140, 0)
-		state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if state == "running":
-			state_label.text = "rendering"
-			state_label.add_theme_color_override("font_color", Art.WARN)
-		elif state == "queued":
-			state_label.text = "waiting #%d" % place
-		else:
-			state_label.text = "failed"
-			if str(job.get("error", "")) != "":
-				state_label.tooltip_text = str(job.get("error", ""))
-				state_label.mouse_filter = Control.MOUSE_FILTER_PASS
-			state_label.add_theme_color_override("font_color", Art.DANGER)
-		line.add_child(state_label)
-		if state == "running":
-			line.add_child(_action("Cancel", _cancel_running))
-		elif state == "queued":
-			# Move: type a place (1 = next up) and press Enter, or send it to the top.
-			var move := LineEdit.new()
-			move.placeholder_text = "move to #"
-			move.custom_minimum_size = Vector2(92, 0)
-			move.tooltip_text = "Type a new place in line and press Enter. 1 = next up (the running job is never bumped)."
-			move.text_submitted.connect(func(t: String): _move_to(id, t))
-			line.add_child(move)
-			var top := _action("⤒ Top", func(): _move_to(id, "1"))
-			top.tooltip_text = "Make this the next job"
-			line.add_child(top)
-			line.add_child(_action("Remove", _remove.bind(id)))
-		else:
-			line.add_child(_action("Retry", _retry.bind(id)))
-			line.add_child(_action("Dismiss", _remove.bind(id)))
-		rows.add_child(row)
+## One Queue row, built when it comes on screen. The server sends the true
+## place in line, so row 12,000 shows #12000.
+func _build_row(job: Dictionary) -> Control:
+	var id := str(job.get("id", ""))
+	var state := str(job.get("status", ""))
+	var place := int(job.get("place", 0))
+	var row := PanelContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.gui_input.connect(_row_input.bind(id))
+	if state == "queued":
+		row.set_drag_forwarding(_drag_get.bind(id, place, row), _drag_can.bind(id), _drag_drop.bind(id, place, row))
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(line)
+	if state == "queued":
+		var tick := CheckBox.new()
+		tick.button_pressed = selected.has(id)
+		tick.toggled.connect(_tick.bind(id))
+		line.add_child(tick)
+	var id_label := Label.new()
+	id_label.text = id
+	id_label.custom_minimum_size = Vector2(90, 0)
+	id_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(id_label)
+	var kind := Label.new()
+	kind.text = str(job.get("kind", "job"))
+	var images := maxi(1, int(job.get("images", 1)))
+	if images > 1:
+		kind.text += " ×%d" % images
+	kind.custom_minimum_size = Vector2(90, 0)
+	kind.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(kind)
+	var text := Label.new()
+	text.text = str(job.get("label", "")).substr(0, 80)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.clip_text = true
+	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_child(text)
+	var state_label := Label.new()
+	state_label.custom_minimum_size = Vector2(140, 0)
+	state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if state == "running":
+		state_label.text = "rendering"
+		state_label.add_theme_color_override("font_color", Art.WARN)
+	elif state == "queued":
+		state_label.text = ("waiting #%d" % place) if place > 0 else "waiting"
+	else:
+		state_label.text = "failed"
+		if str(job.get("error", "")) != "":
+			state_label.tooltip_text = str(job.get("error", ""))
+			state_label.mouse_filter = Control.MOUSE_FILTER_PASS
+		state_label.add_theme_color_override("font_color", Art.DANGER)
+	line.add_child(state_label)
+	if state == "running":
+		line.add_child(_action("Cancel", _cancel_running))
+	elif state == "queued":
+		# Move: type a place (1 = next up) and press Enter, or send it to the top.
+		var move := LineEdit.new()
+		move.placeholder_text = "move to #"
+		move.custom_minimum_size = Vector2(92, 0)
+		move.tooltip_text = "Type a new place in line and press Enter. 1 = next up (the running job is never bumped)."
+		move.text_submitted.connect(func(t: String): _move_to(id, t))
+		line.add_child(move)
+		var top := _action("⤒ Top", func(): _move_to(id, "1"))
+		top.tooltip_text = "Make this the next job"
+		line.add_child(top)
+		line.add_child(_action("Remove", _remove.bind(id)))
+	else:
+		line.add_child(_action("Retry", _retry.bind(id)))
+		line.add_child(_action("Dismiss", _remove.bind(id)))
+	return row
 
 
 func _action(text: String, callback: Callable) -> Button:

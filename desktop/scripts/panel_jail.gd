@@ -2,19 +2,21 @@ extends Control
 
 const Art = preload("res://scripts/forge_art.gd")
 const QueuePanel = preload("res://scripts/panel_queue.gd")
+const VList = preload("res://scripts/vlist.gd")
 
 var desk: Control
 var summary: Label
 var minutes: SpinBox
-var rows: VBoxContainer
+var list: VList  # vlist.gd: one long list; only the rows on screen are built
 var selected: Dictionary = {}
-var page_label: Label
-var prev_button: Button
-var next_button: Button
 var _sig := ""
-# Paging, same as the Queue page: one page of rows as nodes, never thousands.
-var _offset := 0
-var _limit := 100
+# One long list (vlist.gd): the desk fetches a window of rows around what is
+# on screen (page_offset). Rows outside the window show "loading…" for a moment.
+var _want_offset := 0       # the window the desk fetches next
+var _asked_at := -100000
+var _win_offset := 0        # the window we have
+var _win_rows: Array = []
+var _limit := 200
 var _total := 0
 
 
@@ -71,30 +73,11 @@ func _ready() -> void:
 	save.pressed.connect(_save_minutes)
 	actions.add_child(save)
 
-	var pager := HBoxContainer.new()
-	pager.add_theme_constant_override("separation", 8)
-	box.add_child(pager)
-	prev_button = Button.new()
-	prev_button.text = "◀ Back"
-	prev_button.pressed.connect(func(): _turn(-1))
-	pager.add_child(prev_button)
-	page_label = Label.new()
-	page_label.add_theme_color_override("font_color", Art.MUTED)
-	pager.add_child(page_label)
-	next_button = Button.new()
-	next_button.text = "Next ▶"
-	next_button.pressed.connect(func(): _turn(1))
-	pager.add_child(next_button)
-	_paint_pager()
-
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_child(scroll)
-	rows = VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 4)
-	scroll.add_child(rows)
+	list = VList.new()
+	list.empty_text = "Nothing in jail."
+	list.row_for = _row_for
+	list.view_changed.connect(_on_view)
+	box.add_child(list)
 
 
 func setup(owner: Control) -> void:
@@ -102,7 +85,7 @@ func setup(owner: Control) -> void:
 
 
 func page_offset() -> int:
-	return _offset
+	return _want_offset
 
 
 ## `payload` is one page from the desk (has "total"), or an old-style full list.
@@ -128,83 +111,83 @@ func on_queue(payload: Dictionary) -> void:
 	if minutes and get_viewport() and get_viewport().gui_get_focus_owner() != minutes.get_line_edit():
 		if int(meta.get("jail_minutes", 0)) > 0:
 			minutes.value = int(meta.get("jail_minutes"))
-	if paged and int(payload.get("offset", 0)) != _offset:
-		_paint_pager()
-		return  # an answer for a page the user already left
-	if paged and _offset > 0 and _offset >= _total:
-		_offset = maxi(0, int(float(_total - 1) / float(_limit)) * _limit)
-		_paint_pager()
-		if desk:
-			desk.request_refresh(false)
-		return
-	_paint_pager()
-	var sig := "%d|" % _offset
+	var off := int(payload.get("offset", 0)) if paged else 0
+	var sig := "%d|%d|" % [off, _total]
 	for job in jobs:
 		sig += str(job.get("id", "")) + "|"
-	if sig == _sig:
-		return
-	_sig = sig
-	_rebuild(jobs)
+	if sig != _sig:
+		_sig = sig
+		_win_offset = off
+		_win_rows = jobs
+		list.set_total(_total)
+		list.refresh()
+	_check_cover()
 
 
-func _turn(step: int) -> void:
-	var last := maxi(0, int(float(_total - 1) / float(_limit)) * _limit)
-	var next := clampi(_offset + step * _limit, 0, last)
-	if next == _offset:
+func _on_view(_first: int, _count: int) -> void:
+	_check_cover()
+
+
+## The rows on screen are not all in the window we have: ask the desk for a
+## window around them (a third above, the rest below).
+func _check_cover() -> void:
+	if list == null or _total <= 0:
 		return
-	_offset = next
-	_paint_pager()
+	var a: int = list.first
+	var b: int = mini(_total, a + list.visible_count())
+	if a >= _win_offset and b <= _win_offset + _win_rows.size():
+		return
+	var want := clampi(a - int(_limit / 3.0), 0, maxi(0, _total - _limit))
+	var now := Time.get_ticks_msec()
+	if want == _want_offset and now - _asked_at < 3000:
+		return  # already asked for this window
+	_want_offset = want
+	_asked_at = now
 	if desk:
-		desk.set_page_loading("jail", true, "Loading rows %s–%s…" % [QueuePanel._n(_offset + 1), QueuePanel._n(mini(_offset + _limit, _total))])
 		desk.request_refresh(false)
 
 
-func _paint_pager() -> void:
-	if page_label == null:
-		return
-	if _total <= 0:
-		page_label.text = ""
-	else:
-		page_label.text = "Rows %s–%s of %s" % [QueuePanel._n(_offset + 1), QueuePanel._n(mini(_offset + _limit, _total)), QueuePanel._n(_total)]
-	prev_button.disabled = _offset <= 0
-	next_button.disabled = _offset + _limit >= _total
-	var many := _total > _limit
-	prev_button.visible = many
-	next_button.visible = many
+func _row_for(i: int) -> Control:
+	var k := i - _win_offset
+	if k < 0 or k >= _win_rows.size():
+		return _loading_row(i)
+	return _build_row(_win_rows[k])
 
 
-func _rebuild(jobs: Array) -> void:
-	for child in rows.get_children():
-		rows.remove_child(child)
-		child.free()
-	if jobs.is_empty():
-		var empty := Label.new()
-		empty.text = "Nothing in jail."
-		empty.add_theme_color_override("font_color", Art.MUTED)
-		rows.add_child(empty)
-		return
-	for job in jobs:
-		var id := str(job.get("id", ""))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var tick := CheckBox.new()
-		tick.button_pressed = selected.has(id)
-		tick.toggled.connect(_tick.bind(id))
-		row.add_child(tick)
-		var label := Label.new()
-		label.text = "%s   %s   %s" % [id, job.get("kind", "job"), str(job.get("label", "")).substr(0, 80)]
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		label.clip_text = true
-		row.add_child(label)
-		var release := Button.new()
-		release.text = "Release"
-		release.pressed.connect(_release_one.bind(id))
-		row.add_child(release)
-		var cancel := Button.new()
-		cancel.text = "Cancel"
-		cancel.pressed.connect(_cancel_one.bind(id))
-		row.add_child(cancel)
-		rows.add_child(row)
+## A row whose job is still on its way from the Forge (you scrolled fast).
+func _loading_row(i: int) -> Control:
+	var row := PanelContainer.new()
+	row.custom_minimum_size = Vector2(0, list.pitch - list.gap)
+	var label := Label.new()
+	label.text = "Row %s · loading…" % QueuePanel._n(i + 1)
+	label.add_theme_color_override("font_color", Art.MUTED)
+	row.add_child(label)
+	return row
+
+
+## One Jail row, built when it comes on screen.
+func _build_row(job: Dictionary) -> Control:
+	var id := str(job.get("id", ""))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var tick := CheckBox.new()
+	tick.button_pressed = selected.has(id)
+	tick.toggled.connect(_tick.bind(id))
+	row.add_child(tick)
+	var label := Label.new()
+	label.text = "%s   %s   %s" % [id, job.get("kind", "job"), str(job.get("label", "")).substr(0, 80)]
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.clip_text = true
+	row.add_child(label)
+	var release := Button.new()
+	release.text = "Release"
+	release.pressed.connect(_release_one.bind(id))
+	row.add_child(release)
+	var cancel := Button.new()
+	cancel.text = "Cancel"
+	cancel.pressed.connect(_cancel_one.bind(id))
+	row.add_child(cancel)
+	return row
 
 
 func _tick(on: bool, id: String) -> void:

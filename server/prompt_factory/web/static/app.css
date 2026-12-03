@@ -1636,3 +1636,11 @@ button.danger { background: #3a1f1f; border-color: var(--danger); color: #ffc9c9
 .lu-step { margin: .3rem 0 .1rem; overflow-wrap: anywhere; }
 .lu-bar.indet > i { width: 40% !important; animation: lu-slide 1.1s ease-in-out infinite alternate; }
 @keyframes lu-slide { from { margin-left: 0; } to { margin-left: 60%; } }
+
+/* Queue + Jail: one long list. Only the rows on screen are drawn (app.js _vList). */
+.queue-rows.q-vlist { display: block; overflow-y: auto; max-height: 72vh; }
+.q-vpad { position: relative; }
+.q-vwin { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.q-vlist .queue-row { height: var(--q-row-h, auto); box-sizing: border-box; overflow: hidden; }
+.q-nav { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .35rem 0; }
+.q-nav input { width: 6.5rem; }
