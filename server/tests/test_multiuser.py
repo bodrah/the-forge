@@ -591,7 +591,8 @@ class TestQuickConjureForUsers:
         alice = login(app, "alice")
         r = alice.post("/api/quickgen", json={"positive": "a cat"})            # no character_name at all
         assert r.status_code == 200, r.text
-        rows = _json.loads(Path(os.environ["FORGE_QUEUE_FILE"]).read_text(encoding="utf-8"))["jobs"]
+        from prompt_factory.queue.store import read_rows
+        rows = read_rows(os.environ["FORGE_QUEUE_FILE"])   # the queue is a database now
         mine = [j for j in rows if j.get("owner") == uid]
         assert len(mine) == 1
         assert mine[0]["params"]["body"]["character_name"] == ""               # "no folder", not the owner's name

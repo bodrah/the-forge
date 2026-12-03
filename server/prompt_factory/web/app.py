@@ -5413,6 +5413,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     _VIDQ_PATH = (Path(_os_q.environ["FORGE_QUEUE_FILE"]) if _os_q.environ.get("FORGE_QUEUE_FILE")
                   else Path(__file__).resolve().parents[2] / "data" / "video_queue.json")
+    # The queue lives in data/video_queue.db (one row per job; only changes are
+    # written). The old video_queue.json is moved in at the first start.
+    from prompt_factory.queue.store import JobDict as _JobDict
+    from prompt_factory.queue.store import QueueStore as _QueueStore
+
+    _vidq_store = _QueueStore(_VIDQ_PATH)
 
     # ── Batch stats ledger. The SERVER records who rendered what — the page
     # cannot be trusted to count (F5, background-tab throttling, snapshot
@@ -5513,30 +5519,29 @@ def create_app(config_path: str | None = None) -> FastAPI:
             except Exception:
                 pass          # a failed copy must never break the queue
 
+    def _vidq_row(j: dict) -> dict:
+        """One job as plain JSON data (its settings object turned into a dict)."""
+        r = {k: v for k, v in j.items() if k != "params"}
+        p = j.get("params") or {}
+        if "body" in p:
+            b = p["body"]
+            ser = dict(p)
+            ser["body"] = b.model_dump() if hasattr(b, "model_dump") else b
+            r["params"] = ser
+        else:
+            r["params"] = p
+        return r
+
     def _vidq_save_locked() -> None:
-        """Persist queue + pause meta. Caller holds _vidq_lock."""
+        """Persist queue + pause meta. Caller holds _vidq_lock.
+
+        Only what changed is written (queue/store.py): one row per new,
+        changed, removed or moved job - not the whole queue every time."""
         _archive_cancelled_locked()
         try:
-            rows = []
-            for j in _vidq:
-                r = {k: v for k, v in j.items() if k != "params"}
-                p = j.get("params") or {}
-                if "body" in p:
-                    b = p["body"]
-                    ser = dict(p)
-                    ser["body"] = b.model_dump() if hasattr(b, "model_dump") else b
-                    r["params"] = ser
-                else:
-                    r["params"] = p
-                rows.append(r)
-            _VIDQ_PATH.parent.mkdir(parents=True, exist_ok=True)
-            _VIDQ_PATH.write_text(
-                json.dumps({"jobs": rows, "meta": _vidq_meta, "n": _vidq_state["n"]},
-                           indent=1),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+            _vidq_store.save(_vidq, _vidq_meta, _vidq_state["n"], _vidq_row)
+        except Exception as e:  # noqa: BLE001 - never break the queue; say it in the log
+            print(f"[queue] save failed: {e}", flush=True)
         # Every queue change passes through here: tell open pages and the
         # desktop app at once (GET /api/push/stream) instead of them polling.
         try:
@@ -5549,11 +5554,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def _vidq_load() -> None:
         """Restore the queue at startup. Interrupted 'running' jobs re-queue.
         A restart with pending jobs → paused until the user clicks Resume."""
-        if not _VIDQ_PATH.is_file():
-            return
         try:
-            data = json.loads(_VIDQ_PATH.read_text(encoding="utf-8"))
-        except Exception:
+            data = _vidq_store.load()          # moves an old video_queue.json in, the first time
+        except Exception as e:  # noqa: BLE001
+            print(f"[queue] could not load the saved queue: {e}", flush=True)
+            return
+        if not data:
             return
         with _vidq_lock:
             _vidq_state["n"] = int(data.get("n") or 0)
@@ -5572,6 +5578,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     r["status"] = "queued"  # killed mid-render — goes again
                     r["error"] = None
                 _vidq.append(r)
+            # What is on disk now; from here on only changes are written.
+            _vidq_store.baseline(_vidq, data.get("meta") or {}, _vidq_state["n"])
             pending = any(j["status"] == "queued" for j in _vidq)
             if pending:
                 _vidq_meta["paused"] = True
@@ -5823,7 +5831,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     ) -> tuple[dict, int]:
         with _vidq_lock:
             _vidq_state["n"] += 1
-            job = {
+            job = _JobDict({         # notes its own changes: a save writes only those
                 "id": f"vj{_vidq_state['n']}",
                 "kind": kind,
                 # Which render box runs this. Empty = the default box.
@@ -5839,7 +5847,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "params": params,
                 # whose folder the pictures go in, and who may see / cancel it
                 "owner": _scope.SCOPE_UID.get() or _scope.current_uid(),
-            }
+            })
             if jailed:
                 job["jailed_at"] = time.time()
             if rush and not jailed:
@@ -6653,7 +6661,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             if job["status"] not in ("error", "cancelled"):
                 raise HTTPException(409, f"job is {job['status']} — nothing to retry")
             _vidq_state["n"] += 1
-            clone = {
+            clone = _JobDict({
                 **{k: v for k, v in job.items() if k != "params"},
                 "id": f"vj{_vidq_state['n']}",
                 "status": "queued",
@@ -6661,7 +6669,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "started": None, "finished": None,
                 "error": None, "result": None,
                 "params": job["params"],
-            }
+            })
             _vidq.remove(job)  # the failed entry is replaced by its retry
             # Next in line: right behind whatever is running or finished, never
             # ahead of the running job.
@@ -6792,7 +6800,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             clones = []
             for job in failed:
                 _vidq_state["n"] += 1
-                clones.append({
+                clones.append(_JobDict({
                     **{k: v for k, v in job.items() if k != "params"},
                     "id": f"vj{_vidq_state['n']}",
                     "status": "queued",
@@ -6800,7 +6808,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "started": None, "finished": None,
                     "error": None, "result": None,
                     "params": job["params"],
-                })
+                }))
                 _vidq.remove(job)
             at = _vidq_front_floor()
             if not _scope.is_owner():
