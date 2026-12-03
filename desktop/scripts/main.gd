@@ -60,6 +60,8 @@ func _ready() -> void:
 		if err == "":
 			err = preload("res://scripts/push_stream.gd").self_test()
 		if err == "":
+			err = preload("res://scripts/zoom_view.gd").self_test()
+		if err == "":
 			err = preload("res://scripts/local_forge.gd").self_test()
 		if err == "":
 			err = preload("res://scripts/ui_display.gd").self_test()
@@ -694,7 +696,7 @@ func _exercise_ui(desk) -> String:
 	if desk.gallery_panel._prompt_text("(no prompt)") != "":
 		return "no-prompt placeholder stayed"
 	var card: VBoxContainer = desk.gallery_panel.viewer_card
-	if card.get_child(0) != desk.gallery_panel.viewer_tex:
+	if card.get_child(0) != desk.gallery_panel.viewer_zoom or desk.gallery_panel.viewer_zoom.pic != desk.gallery_panel.viewer_tex:
 		return "preview image is not above the controls"
 	if card.get_child(2) != desk.gallery_panel.viewer_tools:
 		return "controls are not under the preview"

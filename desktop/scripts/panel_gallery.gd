@@ -42,6 +42,8 @@ var viewer: ColorRect
 var viewer_card: VBoxContainer
 var viewer_tools: HFlowContainer
 var viewer_tex: TextureRect
+# The frame around viewer_tex: mouse wheel zooms (zoom_view.gd).
+var viewer_zoom: Control
 var viewer_caption: Label
 var viewer_prompt: Label
 var copy_prompt_button: Button
@@ -333,11 +335,10 @@ func _ready() -> void:
 	viewer_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	viewer_card.add_theme_constant_override("separation", 8)
 	stage.add_child(viewer_card)
-	viewer_tex = TextureRect.new()
-	viewer_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	viewer_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	viewer_tex.mouse_filter = Control.MOUSE_FILTER_STOP
-	viewer_card.add_child(viewer_tex)
+	# Mouse wheel up zooms in toward the mouse, down zooms back out to 100 %.
+	viewer_zoom = preload("res://scripts/zoom_view.gd").new()
+	viewer_card.add_child(viewer_zoom)
+	viewer_tex = viewer_zoom.pic
 	viewer_caption = Label.new()
 	viewer_caption.clip_text = true
 	viewer_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -704,7 +705,7 @@ func _fit_viewer() -> void:
 		if ts.x > 1.0 and ts.y > 1.0:
 			var scale := minf(max_w / ts.x, max_h / ts.y)
 			fitted = ts * scale
-	viewer_tex.custom_minimum_size = fitted
+	viewer_zoom.custom_minimum_size = fitted
 	viewer_caption.custom_minimum_size = Vector2(minf(fitted.x, max_w), 0)
 
 
@@ -747,6 +748,7 @@ func _open_viewer(index: int) -> void:
 	var item: Dictionary = _shown[index]
 	viewer_caption.text = Thumbs._caption(item)
 	viewer_tex.texture = null
+	viewer_zoom.reset()
 	_fit_viewer()
 	play_button.visible = Filter.is_video(item)
 	if Filter.is_video(item):

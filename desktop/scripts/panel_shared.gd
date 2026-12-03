@@ -18,6 +18,7 @@ var sent_grid: HFlowContainer
 var status: Label
 var _viewer: Window
 var _viewer_pic: TextureRect
+var _viewer_zoom: Control
 var _viewer_info: Label
 var _viewer_actions: HBoxContainer
 var _save_dialog: FileDialog
@@ -258,12 +259,12 @@ func _open(it: Dictionary) -> void:
 		split.set_anchors_preset(Control.PRESET_FULL_RECT)
 		split.add_theme_constant_override("separation", 12)
 		_viewer.add_child(split)
-		_viewer_pic = TextureRect.new()
-		_viewer_pic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_viewer_pic.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		_viewer_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		_viewer_pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		split.add_child(_viewer_pic)
+		# Mouse wheel up zooms in toward the mouse, down zooms back out to 100 %.
+		_viewer_zoom = preload("res://scripts/zoom_view.gd").new()
+		_viewer_zoom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_viewer_zoom.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		split.add_child(_viewer_zoom)
+		_viewer_pic = _viewer_zoom.pic
 		var side := VBoxContainer.new()
 		side.custom_minimum_size = Vector2(320, 0)
 		side.add_theme_constant_override("separation", 8)
@@ -281,6 +282,7 @@ func _open(it: Dictionary) -> void:
 		add_child(_viewer)
 	_viewer.title = str(it.get("name", "Shared picture"))
 	_viewer_pic.texture = null
+	_viewer_zoom.reset()
 	for child in _viewer_actions.get_children():
 		_viewer_actions.remove_child(child)
 		child.free()
