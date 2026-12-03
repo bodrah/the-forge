@@ -1,10 +1,8 @@
 package org.theforge.app
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
@@ -14,9 +12,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -37,6 +37,10 @@ private fun kindLabel(kind: String): String = when (kind) {
 /**
  * The queue. Refreshes itself every few seconds so a running job visibly moves.
  *
+ * One long list, like the web page and the desktop app: the line can hold
+ * 24,000 jobs. The list has a place for every row; the app reads only the
+ * window of rows around what is on screen (LongList.kt).
+ *
  * Rows are a plain vertical list with wrapping text, which is the one layout
  * that cannot overflow sideways — the requirement is no horizontal scrolling of
  * the page body, in either orientation.
@@ -51,18 +55,19 @@ fun QueueScreen(modifier: Modifier = Modifier) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var showDone by remember { mutableStateOf(false) }
-    // Show only one box's jobs ("" = all boxes). Kept on the phone.
-    var boxFilter by remember { mutableStateOf(Settings.str("q_box_filter")) }
-    // One page of 100 rows at a time: the line can hold 18,000 jobs.
-    var offset by remember { mutableIntStateOf(0) }
+    // The window of rows to read: it starts here and holds LONG_WINDOW rows.
+    var want by remember { mutableIntStateOf(0) }
+    // A real row's height, so a row still loading takes the same room.
+    var rowPx by remember { mutableIntStateOf(0) }
+    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
         try {
-            state = ForgeApi.queue(offset, showDone)
-            // The line got shorter than this page: go back to a page that exists.
-            state?.let { s -> if (s.offset >= s.total && s.total > 0 && offset > 0) offset = ((s.total - 1) / 100) * 100 }
+            state = ForgeApi.queue(want, showDone, LONG_WINDOW)
             error = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = (e as? ForgeError)?.friendly ?: e.message ?: "Could not read the queue."
         } finally {
@@ -71,21 +76,26 @@ fun QueueScreen(modifier: Modifier = Modifier) {
     }
 
     // Poll while this screen is on show. Leaving it stops the polling.
-    LaunchedEffect(offset, showDone) {
+    // A new window (you scrolled far) restarts it: wait a moment so a fast
+    // scroll asks once, not for every window it passes.
+    LaunchedEffect(want, showDone) {
+        if (state != null) delay(150)
         while (true) {
             refresh()
             delay(4000)
         }
     }
 
-    val all = state?.jobs.orEmpty()
-    val live = all.count { it.status == "queued" || it.status == "running" }
+    val win = state?.jobs.orEmpty()
+    val winAt = state?.offset ?: 0
+    val total = state?.total ?: 0
+    FollowWindow(list, 0, total, winAt, win.size) { want = it }
 
     Column(modifier.fillMaxSize()) {
         QueueBar(
             count = (state?.waiting ?: 0) + (state?.running ?: 0) + (state?.failed ?: 0),
             busy = busy || loading,
-            canHold = state?.paused == false && live > 0,
+            canHold = state?.paused == false && ((state?.waiting ?: 0) + (state?.running ?: 0)) > 0,
             onRefresh = { scope.launch { refresh() } },
             onHold = {
                 busy = true
@@ -161,51 +171,28 @@ fun QueueScreen(modifier: Modifier = Modifier) {
         // happening, so done ones are hidden, and cancelled ones live in the panel below. Failures stay:
         // those need a decision from you.
         val lanes = state?.lanes.orEmpty()
-        val defaultLane = lanes.keys.firstOrNull().orEmpty()
-        val laneOf = { j: QueueJob -> j.instance ?: defaultLane }
-        val activeFilter = if (boxFilter.isNotBlank() && lanes.containsKey(boxFilter)) boxFilter else ""
-        val jobs = all.filterNot { it.status == "cancelled" || (!showDone && it.status == "done") }
-            .filter { activeFilter.isBlank() || laneOf(it) == activeFilter }
-        val doneCount = all.count { it.status == "done" }
+        val doneCount = state?.counts?.get("done") ?: 0
 
-        // One chip per box, each with how many jobs are still to run on it.
-        if (state?.multi == true) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val toRun = all.filter { it.status == "queued" || it.status == "running" }
-                FilterChip(
-                    selected = activeFilter.isBlank(),
-                    onClick = { boxFilter = ""; Settings.putStr("q_box_filter", "") },
-                    label = { Text("All boxes") },
-                )
-                lanes.forEach { (id, name) ->
-                    FilterChip(
-                        selected = activeFilter == id,
-                        onClick = { boxFilter = id; Settings.putStr("q_box_filter", id) },
-                        label = { Text(name) },
-                    )
-                }
-            }
-        }
+        // ⏮ Start · Row [N] of M · ⏭ End
+        RowJumpBar(list, 0, total)
 
         LazyColumn(
+            state = list,
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (loading && jobs.isEmpty()) {
+            if (loading && total == 0) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.secondary)
                     }
                 }
-            } else if (jobs.isEmpty()) {
+            } else if (total == 0) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Nothing running.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (doneCount > 0) {
+                        if (doneCount > 0 && !showDone) {
                             Spacer(Modifier.height(8.dp))
                             TextButton(onClick = { showDone = true }) { Text("Show $doneCount finished") }
                         }
@@ -213,54 +200,53 @@ fun QueueScreen(modifier: Modifier = Modifier) {
                 }
             }
 
-            items(jobs, key = { it.id }) { job ->
-                JobRow(
-                    job = job,
-                    showLane = state?.multi == true,
-                    laneName = job.instance?.let { state?.lanes?.get(it) },
-                    enabled = !busy,
-                    onRemove = {
-                        busy = true
-                        scope.launch {
-                            try { ForgeApi.queueRemove(job.id); refresh() }
-                            catch (e: Exception) {
-                                error = (e as? ForgeError)?.friendly ?: e.message
-                            } finally { busy = false }
-                        }
-                    },
-                    onRetry = {
-                        busy = true
-                        scope.launch {
-                            try { ForgeApi.queueRetry(job.id); refresh() }
-                            catch (e: Exception) {
-                                error = (e as? ForgeError)?.friendly ?: e.message
-                            } finally { busy = false }
-                        }
-                    },
-                    onMove = { place ->
-                        busy = true
-                        scope.launch {
-                            try { ForgeApi.queueMove(job.id, place); refresh() }
-                            catch (e: Exception) {
-                                error = (e as? ForgeError)?.friendly ?: e.message
-                            } finally { busy = false }
-                        }
-                    },
-                )
-            }
-
-            item {
-                val total = state?.total ?: 0
-                if (total > 0) Column {
-                    Text("Rows ${offset + 1}–${minOf(total, offset + 100)} of $total", style = MaterialTheme.typography.labelMedium)
-                    Pager(offset, 100, total) { offset = it }
+            items(count = total) { i ->
+                val job = win.getOrNull(i - winAt)
+                if (job == null) {
+                    LoadingRow(i, rowPx, 96.dp)
+                    return@items
+                }
+                Box(Modifier.onSizeChanged { if (job.status == "queued" && it.height > rowPx) rowPx = it.height }) {
+                    JobRow(
+                        job = job,
+                        showLane = state?.multi == true,
+                        laneName = job.instance?.let { lanes[it] },
+                        enabled = !busy,
+                        onRemove = {
+                            busy = true
+                            scope.launch {
+                                try { ForgeApi.queueRemove(job.id); refresh() }
+                                catch (e: Exception) {
+                                    error = (e as? ForgeError)?.friendly ?: e.message
+                                } finally { busy = false }
+                            }
+                        },
+                        onRetry = {
+                            busy = true
+                            scope.launch {
+                                try { ForgeApi.queueRetry(job.id); refresh() }
+                                catch (e: Exception) {
+                                    error = (e as? ForgeError)?.friendly ?: e.message
+                                } finally { busy = false }
+                            }
+                        },
+                        onMove = { place ->
+                            busy = true
+                            scope.launch {
+                                try { ForgeApi.queueMove(job.id, place); refresh() }
+                                catch (e: Exception) {
+                                    error = (e as? ForgeError)?.friendly ?: e.message
+                                } finally { busy = false }
+                            }
+                        },
+                    )
                 }
             }
 
             item {
                 CancelledPanel(
                     onChanged = { scope.launch { refresh() } },
-                    cancelledNow = all.count { it.status == "cancelled" },
+                    cancelledNow = state?.counts?.get("cancelled") ?: 0,
                 )
             }
         }

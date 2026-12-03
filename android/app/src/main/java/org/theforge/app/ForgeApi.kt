@@ -585,7 +585,7 @@ object ForgeApi {
     // â”€â”€ Queue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     /**
-     * One page of the line (running first, then waiting in line order, then failed; plus finished when asked).
+     * One window of the line (running first, then waiting in line order, then failed; plus finished when asked).
      * A new Forge sends just that page; an old one is read whole at most once a minute and cut here
      * (see Forge.queuePage). Whether the line is held comes from the small state call.
      */
@@ -609,6 +609,7 @@ object ForgeApi {
             waiting = st?.get("waiting")?.i() ?: page["counts"].obj()["queued"].i(),
             running = st?.get("running")?.i() ?: page["counts"].obj()["running"].i(),
             failed = st?.get("failed")?.i() ?: page["counts"].obj()["error"].i(),
+            counts = page["counts"].obj().mapValues { it.value.i() },
         )
     }
 
@@ -867,12 +868,14 @@ data class QueueState(
     /** Queue is holding: jobs are lined up but nothing starts until released. */
     val paused: Boolean = false,
     val pauseReason: String = "",
-    /** Rows on all pages, and where this page starts. */
+    /** Rows in the whole list, and where this window of rows starts. */
     val total: Int = 0,
     val offset: Int = 0,
     val waiting: Int = 0,
     val running: Int = 0,
     val failed: Int = 0,
+    /** Rows per status in the whole line (done and cancelled too). */
+    val counts: Map<String, Int> = emptyMap(),
 )
 
 @Serializable

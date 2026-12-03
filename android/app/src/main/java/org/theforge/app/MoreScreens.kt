@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,10 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -27,74 +31,112 @@ import java.io.ByteArrayOutputStream
 @Composable
 fun JailScreen(modifier: Modifier = Modifier) {
     var page by remember { mutableStateOf<JsonObject?>(null) }
-    var offset by remember { mutableIntStateOf(0) }
+    // One long list: the app reads the window of LONG_WINDOW rows that starts here (LongList.kt).
+    var want by remember { mutableIntStateOf(0) }
+    var rowPx by remember { mutableIntStateOf(0) }
     val ticked = remember { mutableStateMapOf<String, Boolean>() }
+    var ticking by remember { mutableStateOf(false) }
     var minutes by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
     var bad by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     val ask = remember { Ask() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(offset, reload) {
+    val list = rememberLazyListState()
+    LaunchedEffect(want, reload) {
+        if (page != null) delay(150)   // a fast scroll asks once, not for every window it passes
         while (true) {
-            runCatching { Forge.queuePage("jailed", offset, 100, force = reload > 0) }.onSuccess {
+            try {
+                val it = Forge.queuePage("jailed", want, LONG_WINDOW, force = reload > 0)
                 page = it
                 if (minutes.isBlank()) it["meta"].obj()["jail_minutes"].sOrNull()?.let { m -> minutes = m.substringBefore('.') }
-            }.onFailure { note = Forge.friendly(it); bad = true }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                note = Forge.friendly(e); bad = true
+            }
             delay(30_000)
         }
     }
     fun run(done: String, block: suspend () -> Unit) = scope.launch {
         runCatching { block() }.onSuccess { note = done; bad = false; ticked.clear(); reload++ }.onFailure { note = Forge.friendly(it); bad = true }
     }
+    // Tick every jailed job, not only the ones on screen: read their ids in big pages.
+    fun tickAll(total: Int) = scope.launch {
+        ticking = true
+        runCatching {
+            val ids = mutableListOf<String>()
+            var at = 0
+            while (at < total) {
+                val js = Forge.queuePage("jailed", at, 500)["jobs"].objs()
+                if (js.isEmpty()) break
+                js.forEach { ids += it["id"].s() }
+                at += js.size
+            }
+            ids
+        }.onSuccess { ids -> ids.filter { it.isNotBlank() }.forEach { ticked[it] = true } }
+            .onFailure { note = Forge.friendly(it); bad = true }
+        ticking = false
+    }
     val p = page
     val rows = p?.get("jobs").objs()
     val total = p?.get("total").i(0)
-    Page(Screen.JAIL, modifier) {
-        Hint("Jobs in jail do not run. When the queue has been empty for the minutes below, they go back in the line by themselves.")
-        val meta = p?.get("meta").obj()
-        meta["jail_release_in"].sOrNull()?.let { Hint("Opens in about ${it.substringBefore('.').toIntOrNull()?.let { s -> "${s / 60}:${"%02d".format(s % 60)}" } ?: it}.") }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumField("Minutes", minutes, { minutes = it }, 120)
-            OutlinedButton(onClick = { run("Saved.") { Forge.post("/api/video/jail/settings", "minutes" to (minutes.toIntOrNull() ?: 30)) } }) { Text("Save") }
-        }
-        if (total > 0) Buttons {
-            Button(onClick = { run("Released.") { Forge.post("/api/video/queue/jail/release", "ids" to ticked.keys.toList()) } }, enabled = ticked.isNotEmpty()) { Text("Release ticked (${ticked.size})") }
-            OutlinedButton(onClick = { run("Released all.") { Forge.post("/api/video/queue/jail/release", "all" to true) } }, enabled = total > 0) { Text("Release all") }
-            OutlinedButton(onClick = {
-                ask.show("Cancel jailed jobs?", "Cancel ${ticked.size} jailed job(s)? They can be put back from the Queue's cancelled list.", "Cancel them", true) {
-                    run("Cancelled.") { ticked.keys.toList().forEach { Forge.post("/api/video/queue/${enc(it)}/remove") } }
+    val winAt = p?.get("offset").i(0)
+    FollowWindow(list, 1, total, winAt, rows.size) { want = it }
+    Column(modifier.fillMaxSize()) {
+        ForgeHeader(screen = Screen.JAIL)
+        // ⏮ Start · Row [N] of M · ⏭ End. Item 0 of the list is the controls, so rows start at 1.
+        RowJumpBar(list, 1, total)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                state = list,
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Hint("Jobs in jail do not run. When the queue has been empty for the minutes below, they go back in the line by themselves.")
+                        val meta = p?.get("meta").obj()
+                        meta["jail_release_in"].sOrNull()?.let { Hint("Opens in about ${it.substringBefore('.').toIntOrNull()?.let { s -> "${s / 60}:${"%02d".format(s % 60)}" } ?: it}.") }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NumField("Minutes", minutes, { minutes = it }, 120)
+                            OutlinedButton(onClick = { run("Saved.") { Forge.post("/api/video/jail/settings", "minutes" to (minutes.toIntOrNull() ?: 30)) } }) { Text("Save") }
+                        }
+                        if (total > 0) Buttons {
+                            Button(onClick = { run("Released.") { Forge.post("/api/video/queue/jail/release", "ids" to ticked.keys.toList()) } }, enabled = ticked.isNotEmpty()) { Text("Release ticked (${ticked.size})") }
+                            OutlinedButton(onClick = { run("Released all.") { Forge.post("/api/video/queue/jail/release", "all" to true) } }, enabled = total > 0) { Text("Release all") }
+                            OutlinedButton(onClick = {
+                                ask.show("Cancel jailed jobs?", "Cancel ${ticked.size} jailed job(s)? They can be put back from the Queue's cancelled list.", "Cancel them", true) {
+                                    run("Cancelled.") { ticked.keys.toList().forEach { Forge.post("/api/video/queue/${enc(it)}/remove") } }
+                                }
+                            }, enabled = ticked.isNotEmpty()) { Text("Cancel ticked") }
+                            TextButton(onClick = { if (ticked.size >= total) ticked.clear() else tickAll(total) }, enabled = !ticking) { Text("Tick all") }
+                        }
+                        StatusLine(note, bad)
+                        if (total == 0) Text("Jail is empty.", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-            }, enabled = ticked.isNotEmpty()) { Text("Cancel ticked") }
-            TextButton(onClick = { if (ticked.size == rows.size) ticked.clear() else rows.forEach { ticked[it["id"].s()] = true } }, enabled = rows.isNotEmpty()) { Text("Tick page") }
-        }
-        StatusLine(note, bad)
-        Text(if (total == 0) "Jail is empty." else "Rows ${offset + 1}–${offset + rows.size} of $total", style = MaterialTheme.typography.labelMedium)
-        rows.forEach { j ->
-            val id = j["id"].s()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = ticked[id] == true, onCheckedChange = { if (it) ticked[id] = true else ticked.remove(id) })
-                Text(j["label"].s(id), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { run("Released.") { Forge.post("/api/video/queue/jail/release", "ids" to listOf(id)) } }) { Text("Release") }
+                items(count = total) { i ->
+                    val j = rows.getOrNull(i - winAt)
+                    if (j == null) {
+                        LoadingRow(i, rowPx, 48.dp)
+                        return@items
+                    }
+                    val id = j["id"].s()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.onSizeChanged { if (it.height > rowPx) rowPx = it.height },
+                    ) {
+                        Checkbox(checked = ticked[id] == true, onCheckedChange = { if (it) ticked[id] = true else ticked.remove(id) })
+                        Text(j["label"].s(id), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { run("Released.") { Forge.post("/api/video/queue/jail/release", "ids" to listOf(id)) } }) { Text("Release") }
+                    }
+                }
             }
         }
-        Pager(offset, 100, total) { offset = it }
     }
     AskDialog(ask)
-}
-
-/** ⏮ ◀ ▶ ⏭ for a paged list. */
-@Composable
-fun Pager(offset: Int, limit: Int, total: Int, onGo: (Int) -> Unit) {
-    if (total <= limit) return
-    val last = ((total - 1) / limit) * limit
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { onGo(0) }, enabled = offset > 0) { Text("⏮") }
-        TextButton(onClick = { onGo(maxOf(0, offset - limit)) }, enabled = offset > 0) { Text("◀") }
-        Text("${offset / limit + 1} / ${last / limit + 1}", style = MaterialTheme.typography.labelMedium)
-        TextButton(onClick = { onGo(minOf(last, offset + limit)) }, enabled = offset < last) { Text("▶") }
-        TextButton(onClick = { onGo(last) }, enabled = offset < last) { Text("⏭") }
-    }
 }
 
 // ── 🤝 Shared: pictures people sent you, and the ones you sent ───────────
