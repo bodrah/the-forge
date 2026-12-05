@@ -965,8 +965,12 @@ def _work(oid: str) -> None:
         bad = [x for x in o["items"] if x.get("state") == "error"]
         got = [x for x in o["items"] if x.get("state") == "done"]
         jobs = list(o.get("jobs") or [])
+        # Not fetched by The Forge (cannot run here, not found online, no known node
+        # pack): still missing, unless the owner put the file in place by hand.
+        left = [x for x in o["items"] if x.get("action") == "manual"
+                and (x.get("blocked") or not (x.get("dest") and Path(x["dest"]).is_file()))]
     retried = 0
-    if not bad and jobs and _retry_hook is not None:
+    if not bad and not left and jobs and _retry_hook is not None:
         try:
             retried = int(_retry_hook(jobs) or 0)
         except Exception:  # noqa: BLE001
@@ -976,6 +980,9 @@ def _work(oid: str) -> None:
         parts.append(f"Done: {len(got)} in place.")
     if bad:
         parts.append("Not done: " + "; ".join(f"{x.get('display_name')}: {x.get('error')}" for x in bad))
+    if left:
+        parts.append("Still missing: " + ", ".join(str(x.get("display_name")) for x in left)
+                     + ". The jobs stay in the queue as failed.")
     if retried:
         parts.append(f"{retried} job{'s' if retried != 1 else ''} went back in the queue.")
     if nodes_added and note and "start" not in note.lower():
