@@ -94,6 +94,8 @@ static func _show_missing(desk: Control, offer: Dictionary, civitai_key: bool) -
 			line += "\n    " + str(x.get("note", ""))
 		elif x.get("where") != null and str(x.get("where")) != "":
 			line += "\n    from " + str(x.get("where"))
+		if x.get("warn") != null and str(x.get("warn")) != "" and str(x.get("action", "")) != "manual":
+			line += "\n    ⚠ " + str(x.get("warn"))
 		lines.append(line)
 		if bool(x.get("needs_civitai", false)):
 			needs_key = true

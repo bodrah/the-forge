@@ -58,6 +58,7 @@
       if (x.folder) line += "<br><span class=\"hint\">goes in: models/" + esc(x.folder) + "</span>";
       if (x.action === "manual") line += "<br><span class=\"hint\">" + esc(x.note) + "</span>";
       else if (x.where) line += "<br><span class=\"hint\">from " + esc(x.where) + "</span>";
+      if (x.warn && x.action !== "manual") line += "<br><span class=\"hint\">⚠ " + esc(x.warn) + "</span>";
       if (x.progress) line += "<br><span class=\"hint\">" + esc(x.progress) + "</span>";
       if (x.state === "error" && x.error) line += "<br><span class=\"hint\">" + esc(x.error) + "</span>";
       return line + "</li>";

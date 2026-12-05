@@ -561,8 +561,9 @@ def _resolve_model(cfg: dict[str, Any], it: dict[str, Any]) -> dict[str, Any]:
     # 1. this PC: the same file under another folder or another known name
     found = _on_this_pc(cfg, folder, names, dest)
     if found is not None:
-        return {**out, "action": "copy", "copy_from": str(found),
-                "size_mb": round(found.stat().st_size / 1048576), "where": "this PC (" + str(found) + ")"}
+        return _gpu_check(cfg, {**out, "action": "copy", "copy_from": str(found),
+                                "size_mb": round(found.stat().st_size / 1048576),
+                                "where": "this PC (" + str(found) + ")"})
     # 2. a file The Forge itself uses
     rec = next((cat[n] for n in [base.lower(), *sorted(names)] if n in cat), None)
     # 3. CivitAI, 4. Hugging Face
@@ -580,7 +581,76 @@ def _resolve_model(cfg: dict[str, Any], it: dict[str, Any]) -> dict[str, Any]:
             traceback.print_exc()
     if rec is None:
         return {**out, "action": "manual", "note": "Not found online. Put the file here: " + str(dest)}
-    return {**out, "action": "download", **rec}
+    return _gpu_check(cfg, {**out, "action": "download", **rec})
+
+
+# ── can this PC run it ──────────────────────────────────────────────────────
+_gpu_cache: dict[str, Any] = {"t": 0.0, "v": None}
+_BLACKWELL = re.compile(r"RTX\s*50\d0|Blackwell|\bB[23]00\b|\bGB[23]00\b", re.I)
+
+
+def _gpu(cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """What ComfyUI sees on this PC: {name, type, vram, ram} (bytes). None = unknown."""
+    if _gpu_cache["v"] is not None and time.time() - _gpu_cache["t"] < 600:
+        return _gpu_cache["v"]
+    try:
+        import urllib.request
+
+        from prompt_factory import features
+
+        with urllib.request.urlopen(features._comfy_url(cfg) + "/system_stats", timeout=5) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        dev = (d.get("devices") or [{}])[0]
+        info = {"name": str(dev.get("name") or ""), "type": str(dev.get("type") or "").lower(),
+                "vram": int(dev.get("vram_total") or 0), "ram": int((d.get("system") or {}).get("ram_total") or 0)}
+    except Exception:  # noqa: BLE001 - ComfyUI is not answering: no check, no block
+        return None
+    _gpu_cache.update(t=time.time(), v=info)
+    return info
+
+
+def _gb(b: float) -> str:
+    g = b / 1073741824
+    return f"{g:.1f} GB" if g < 10 else f"{g:.0f} GB"
+
+
+def _fit(gpu: dict[str, Any] | None, size_mb: Any, name: str) -> tuple[str, str]:
+    """("ok" | "slow" | "no", why) for one model file on this PC."""
+    if not gpu:
+        return "ok", ""
+    cpu = gpu["type"] == "cpu" or not gpu["vram"]
+    if "nvfp4" in name.lower() and not (gpu["type"] == "cuda" and _BLACKWELL.search(gpu["name"])):
+        # ComfyUI names a GPU like "cuda:0 NVIDIA GeForce RTX 3080 Ti : cudaMallocAsync"
+        plain = re.sub(r"^\w+:\d+\s*", "", gpu["name"]).split(" : ")[0].strip()
+        return "no", ("This file needs an NVIDIA RTX 50-series GPU (NVFP4 format). This PC has "
+                      + ("no GPU" if cpu else (plain or "another GPU"))
+                      + ". Look for an fp8 or GGUF version of this model instead.")
+    try:
+        size = float(size_mb) * 1048576
+    except (TypeError, ValueError):
+        size = 0.0
+    if size <= 0:
+        return ("slow", "ComfyUI found no GPU on this PC. Pictures will be very slow.") if cpu else ("ok", "")
+    if size > gpu["vram"] + gpu["ram"] * 0.75:
+        return "no", (f"This PC cannot run this file: it is {_gb(size)}, and the GPU memory"
+                      f" ({_gb(gpu['vram'])}) plus the system memory ({_gb(gpu['ram'])}) is too small."
+                      " Look for a smaller version (fp8 or GGUF) of this model.")
+    if cpu:
+        return "slow", "ComfyUI found no GPU on this PC. Pictures will be very slow."
+    if size > gpu["vram"] * 0.9:
+        return "slow", (f"{_gb(size)} is more than your GPU memory ({_gb(gpu['vram'])}). It works, but slowly:"
+                        " parts of it wait in system memory.")
+    return "ok", ""
+
+
+def _gpu_check(cfg: dict[str, Any], res: dict[str, Any]) -> dict[str, Any]:
+    """Never offer a file this PC cannot run; warn when it runs slowly."""
+    verdict, why = _fit(_gpu(cfg), res.get("size_mb"), str(res.get("display_name") or ""))
+    if verdict == "no":
+        return {**res, "action": "manual", "blocked": True, "note": "⛔ " + why}
+    if verdict == "slow":
+        return {**res, "warn": why}
+    return res
 
 
 # ── node packs ──────────────────────────────────────────────────────────────
@@ -690,16 +760,22 @@ def _public(o: dict[str, Any]) -> dict[str, Any]:
     items = []
     for x in o.get("items", []):
         items.append({k: x.get(k) for k in ("key", "kind", "action", "display_name", "folder", "size_mb", "where",
-                                             "note", "needs_civitai", "state", "error", "progress", "dest")})
+                                             "note", "needs_civitai", "state", "error", "progress", "dest",
+                                             "warn", "blocked")})
     can = [x for x in items if x["action"] in ("download", "copy", "node", "node_repair")]
     jobs = len(o.get("jobs") or [])
     n = len(items)
+    blocked = sum(1 for x in items if x["blocked"])
+    slow = sum(1 for x in items if x["warn"] and x["action"] in ("download", "copy"))
     return {
         "id": o["id"], "kind": "missing", "status": o.get("status"),
         "title": f"{n} thing{'s' if n != 1 else ''} The Forge needs {'are' if n != 1 else 'is'} missing",
         "intro": (f"{jobs} job{'s' if jobs != 1 else ''} could not run" if jobs else "A job could not run")
                  + (" because of this. " if n == 1 else " because of these. ")
-                 + ("The Forge can get them and put them in place." if can else ""),
+                 + ("The Forge can get them and put them in place." if can else "")
+                 + (f" ⛔ {blocked} cannot run on this PC's GPU." if blocked else "")
+                 + (f" ⚠ {slow} {'is' if slow == 1 else 'are'} bigger than your GPU memory and will be slow."
+                    if slow else ""),
         "can_get": bool(can),
         "jobs": jobs,
         "result": o.get("result") or "",

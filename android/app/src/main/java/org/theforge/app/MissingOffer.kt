@@ -154,6 +154,11 @@ private fun MissingOfferDialog(start: JsonObject, civitaiKey: Boolean, onClose: 
                     } else {
                         x["where"].sOrNull()?.takeIf { it.isNotBlank() }?.let { Text("from $it", style = MaterialTheme.typography.bodySmall) }
                     }
+                    if (x["action"].s() != "manual") {
+                        x["warn"].sOrNull()?.takeIf { it.isNotBlank() }?.let {
+                            Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     x["progress"].sOrNull()?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (x["state"].s() == "error") {
                         x["error"].sOrNull()?.takeIf { it.isNotBlank() }?.let {
