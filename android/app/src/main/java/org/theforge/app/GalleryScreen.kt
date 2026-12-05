@@ -3,6 +3,8 @@ package org.theforge.app
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as rowItems
@@ -402,7 +404,13 @@ private fun TileMenu(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(14.dp),
         ) {
-            Column(Modifier.padding(vertical = 8.dp).widthIn(min = 260.dp)) {
+            // The menu is long: it scrolls, so the bottom rows never fall off a phone screen.
+            Column(
+                Modifier
+                    .padding(vertical = 8.dp)
+                    .widthIn(min = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 Text(
                     item.displayName,
                     style = MaterialTheme.typography.labelMedium,
@@ -412,6 +420,15 @@ private fun TileMenu(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
                 HorizontalDivider()
+
+                MenuRow("Save to this device", busy) {
+                    run("Save") {
+                        val bytes = ForgeApi.fileBytes(item.absPath)
+                        val name = item.displayName.ifBlank { "forge" }
+                        saveToPictures(ctx, name, bytes)
+                        "Saved to Pictures."
+                    }
+                }
 
                 MenuRow("Copy prompt", busy) {
                     run("Copy prompt") {
@@ -460,14 +477,6 @@ private fun TileMenu(
                             onDeleted()
                             "Moved ${o["count"].i()} into " + if (o["character"].s().isNotBlank()) "“${o["character"].s()}”." else "the date folder."
                         }
-                    }
-                }
-                MenuRow("Save to this device", busy) {
-                    run("Save") {
-                        val bytes = ForgeApi.fileBytes(item.absPath)
-                        val name = item.displayName.ifBlank { "forge" }
-                        saveToPictures(ctx, name, bytes)
-                        "Saved to Pictures."
                     }
                 }
                 HorizontalDivider()

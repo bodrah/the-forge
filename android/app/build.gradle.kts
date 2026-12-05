@@ -17,11 +17,11 @@ android {
         targetSdk = 35
         // versionCode only ever counts up — Android uses it to decide what is
         // newer, and it must never go backwards.
-        versionCode = 2
+        versionCode = 3
         // Version naming: 1.MAJOR.FIX
         //   the middle number moves only for a real new feature
         //   the last number moves for fixes, and is zero-padded (.01 .02 .03)
-        versionName = "1.0.01"
+        versionName = "1.0.02"
     }
 
     // Your own signing key. Make it once (see android/README.md) and keep it
