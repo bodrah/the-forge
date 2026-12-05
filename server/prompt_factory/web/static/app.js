@@ -3381,6 +3381,21 @@ function showVaultPane(key) {
   showVaultPane(want && $("#vault-" + want) ? want : "keyring");
 })();
 
+// Settings: download the newest Android app from the GitHub release.
+(() => {
+  const b = $("#vaultApk");
+  if (!b) return;
+  const url = "https://github.com/bodrah/the-forge/releases/latest/download/TheForge-android.apk";
+  b.addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+})();
+
 // ── Render boxes (ComfyUI instances) ─────────────────────────────────
 let _instFeatures = {};
 let _instRows = [];

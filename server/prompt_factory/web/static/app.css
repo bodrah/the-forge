@@ -1644,3 +1644,8 @@ button.danger { background: #3a1f1f; border-color: var(--danger); color: #ffc9c9
 .q-vlist .queue-row { height: var(--q-row-h, auto); box-sizing: border-box; overflow: hidden; }
 .q-nav { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .35rem 0; }
 .q-nav input { width: 6.5rem; }
+
+/* Settings: Android app download button, right side of The Vault header */
+.vault-hero { flex-wrap: wrap; }
+.vault-apk { margin-left: auto; }
+@media (max-width: 600px) { .vault-apk { margin-left: 0; width: 100%; } }
