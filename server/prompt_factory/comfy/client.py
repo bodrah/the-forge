@@ -16,6 +16,14 @@ class ComfyError(RuntimeError):
     pass
 
 
+class ComfyMissing(ComfyError):
+    """ComfyUI refused the job: a model file or a node pack is missing."""
+
+    def __init__(self, message: str, items: list[dict]):
+        super().__init__(message)
+        self.items = items
+
+
 class ComfyClient:
     def __init__(self, base_url: str = "http://127.0.0.1:8188", timeout: float = 30.0):
         self.base_url = base_url.rstrip("/")
@@ -85,6 +93,19 @@ class ComfyClient:
             timeout=self.timeout,
         )
         if r.status_code != 200:
+            # A missing model file or node pack: offer to get it (missing_deps),
+            # and say plainly what is missing instead of ComfyUI's raw answer.
+            try:
+                from prompt_factory import missing_deps
+
+                items = missing_deps.parse_refusal(r.json())
+                if items:
+                    missing_deps.report(items, base_url=self.base_url)
+                    raise ComfyMissing(missing_deps.summary_for(items), items)
+            except ComfyMissing:
+                raise
+            except Exception:  # noqa: BLE001 - not JSON: the plain error below
+                pass
             raise ComfyError(f"queue failed {r.status_code}: {r.text[:500]}")
         data = r.json()
         if "error" in data:

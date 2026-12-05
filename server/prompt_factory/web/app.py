@@ -6071,6 +6071,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
             # rows with no owner keep the normal outputs folder.
             _o = job.get("owner") or "owner"
             _scope.SCOPE_UID.set(None if _o == "owner" else _o)
+            # A model file or node pack this job finds missing is offered for
+            # download (missing_deps); the job goes back in the line once it is in place.
+            from prompt_factory import missing_deps as _md
+
+            _md.current_job.set(job["id"])
+            _md_hits: list = []
+            _md.job_hits.set(_md_hits)
             try:
                 if job["kind"] == "t2v":
                     p = job["params"]
@@ -6094,6 +6101,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         jobs_path_override=job["params"].get("jobs_path"),
                         instance=_lane_of(job),
                     )
+                    # Every picture failed because something is missing: that is a
+                    # failed job (it is retried once the file is in place), not "done".
+                    _r = job["result"] or {}
+                    if _md_hits and not int(_r.get("generated") or 0) and int(_r.get("failed") or 0):
+                        raise RuntimeError(_md.summary_for(_md_hits))
                 elif job["kind"] == "grow":
                     job["result"] = _execute_grow(job["params"], job)
                 elif job["kind"] == "pgrow":
@@ -6688,6 +6700,40 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 resumed = True
             _vidq_save_locked()
         return {"ok": True, "retried_as": clone["id"], "resumed": resumed}
+
+    def _retry_after_missing(ids: list[str]) -> int:
+        """missing_deps: what these jobs lacked is in place now, so they run again
+        (same as Retry: a fresh copy at the front of the line, in the same order)."""
+        want = set(ids)
+        with _vidq_lock:
+            old = [j for j in _vidq if j["id"] in want and j["status"] == "error"]
+            clones = []
+            for job in old:
+                _vidq_state["n"] += 1
+                clones.append(_JobDict({
+                    **{k: v for k, v in job.items() if k != "params"},
+                    "id": f"vj{_vidq_state['n']}", "status": "queued", "submitted": time.time(),
+                    "started": None, "finished": None, "error": None, "result": None,
+                    "params": job["params"],
+                }))
+                _vidq.remove(job)
+            if clones:
+                mine = [c for c in clones if (c.get("owner") or "owner") == "owner"]
+                others = [c for c in clones if (c.get("owner") or "owner") != "owner"]
+                at = _vidq_front_floor()
+                _vidq[at:at] = mine
+                if others:          # other people's jobs never jump ahead of the owner's
+                    at = max(_vidq_front_floor(), _user_floor_locked())
+                    _vidq[at:at] = others
+                _vidq_ensure_lanes_locked()
+                if _vidq_meta["paused"] and _vidq_meta.get("pause_reason") != "storage is being moved":
+                    _vidq_meta.update(paused=False, resume_at=None, pause_reason="")
+                _vidq_save_locked()
+        return len(clones)
+
+    from prompt_factory import missing_deps as _missing_deps
+
+    _missing_deps.set_retry_hook(_retry_after_missing)
 
     # ── Cancelled jobs, saved by date (see _archive_cancelled_locked) ─────
     def _canc_records() -> list[dict]:
@@ -8262,8 +8308,19 @@ def create_app(config_path: str | None = None) -> FastAPI:
         from prompt_factory import requirement_offers as ro
         from prompt_factory.downloads.keys import get_civitai_key
 
+        from prompt_factory import missing_deps
+
         c = cfg()
-        return {"offers": ro.current(c), "civitai_key": bool(get_civitai_key(c)[0])}
+        return {"offers": missing_deps.current() + ro.current(c), "civitai_key": bool(get_civitai_key(c)[0])}
+
+    @app.get("/api/requirements/offers/{offer_id}")
+    def requirements_offer_status(offer_id: str):
+        from prompt_factory import missing_deps
+
+        o = missing_deps.get(offer_id)
+        if o is None:
+            raise HTTPException(404, "This offer is gone.")
+        return o
 
     @app.get("/api/requirements/check")
     def requirements_check(checkpoint: str = ""):
@@ -8275,14 +8332,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.post("/api/requirements/offers/{offer_id}/download")
     def requirements_download(offer_id: str):
+        from prompt_factory import missing_deps
         from prompt_factory import requirement_offers as ro
 
+        if missing_deps.get(offer_id) is not None:
+            return missing_deps.accept(offer_id)
         return ro.accept(cfg(), offer_id)
 
     @app.post("/api/requirements/offers/{offer_id}/dismiss")
     def requirements_dismiss(offer_id: str):
+        from prompt_factory import missing_deps
         from prompt_factory import requirement_offers as ro
 
+        if missing_deps.get(offer_id) is not None:
+            return missing_deps.dismiss(offer_id)
         return ro.dismiss(offer_id)
 
     # ── Update The Forge from GitHub (owner only: no access rule opens it) ──
