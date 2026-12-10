@@ -28,13 +28,42 @@ var upd_log: Label
 var upd_run: Button
 var upd_restart: Button
 var _upd_checked := false
+var app_upd: Node
+var app_status: Label
+var app_check: Button
+var app_run: Button
+var app_restart: Button
+var _app_info := {}
+var _app_checked := false
+
+const AppUpdate = preload("res://scripts/app_update.gd")
 
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 12)
+	# ── Update this app (this app, on this computer) ──
+	var a := UI.section(self, "⬇ Update this app")
+	a.add_child(UI.hint("Gets the newest version of THIS app from GitHub, for this computer only. The Forge server is updated below."))
+	var ar := UI.row(a)
+	app_check = UI.button("Check for update", check_app_update)
+	ar.add_child(app_check)
+	app_run = UI.primary(UI.button("Update now", _run_app_update))
+	app_run.disabled = true
+	ar.add_child(app_run)
+	app_restart = UI.primary(UI.button("↻ Restart the app", func(): app_upd.restart()))
+	app_restart.visible = false
+	ar.add_child(app_restart)
+	app_status = UI.hint("")
+	a.add_child(app_status)
+	app_upd = AppUpdate.new()
+	add_child(app_upd)
+	app_upd.progress.connect(func(t: String): app_status.text = t)
+	# A quiet look soon after start: say so once if a new version is ready.
+	if OS.get_environment("FORGE_DESK_SELFTEST") != "1":
+		get_tree().create_timer(30.0).timeout.connect(_quiet_app_check)
 	# ── Update The Forge ──
 	var u := UI.section(self, "🔄 Update The Forge")
-	u.add_child(UI.hint("Gets the newest version from GitHub: the server, the web page and this app. Your settings, keys, pictures and models stay as they are."))
+	u.add_child(UI.hint("Gets the newest version from GitHub: the server, the web page, and the desktop app on the server's computer. Your settings, keys, pictures and models stay as they are."))
 	var ur := UI.row(u)
 	ur.add_child(UI.button("Check GitHub", check_update))
 	upd_run = UI.primary(UI.button("Update now", _run_update))
@@ -106,7 +135,63 @@ func _ready() -> void:
 	r.add_child(UI.hint("Restarting the Forge or the engine is not here on purpose: work may be queued, and the web's restart does not check first."))
 
 
+## ── Update this app ──────────────────────────────────────────────────────
+func check_app_update() -> void:
+	app_check.disabled = true
+	app_run.disabled = true
+	var info: Dictionary = await app_upd.check()
+	if not is_inside_tree():
+		return
+	_app_checked = true
+	app_check.disabled = false
+	if not info.get("ok", false):
+		app_status.text = str(info.get("error", "Could not check."))
+		return
+	_app_info = info
+	if info.get("newer", false):
+		app_status.text = "A new version of this app is ready (%d MB)." % (int(info.get("size", 0)) / 1048576)
+		app_run.disabled = false
+	else:
+		app_status.text = "✓ This app is the newest version."
+
+
+func _run_app_update() -> void:
+	if _app_info.is_empty():
+		return
+	app_run.disabled = true
+	app_check.disabled = true
+	var err: String = await app_upd.install(_app_info)
+	if not is_inside_tree():
+		return
+	app_check.disabled = false
+	if err != "":
+		app_status.text = "✗ " + err
+		app_run.disabled = false
+		return
+	_app_info = {}
+	app_status.text = "✓ Updated. Restart the app to use the new version."
+	app_restart.visible = true
+
+
+func _quiet_app_check() -> void:
+	if not is_inside_tree() or _app_checked or AppUpdate.blocked_reason() != "":
+		return
+	var info: Dictionary = await app_upd.check()
+	if not is_inside_tree() or _app_checked:
+		return
+	_app_checked = true
+	app_status.text = ""
+	if info.get("ok", false):
+		_app_info = info
+		if info.get("newer", false):
+			app_status.text = "A new version of this app is ready (%d MB)." % (int(info.get("size", 0)) / 1048576)
+			app_run.disabled = false
+			ForgeApi.notify("A new version of this app is ready: Settings ▸ The Engine Room ▸ Update now.", false)
+
+
 func opened() -> void:
+	if not _app_checked:
+		check_app_update()
 	if desk and desk.conjure:
 		var prof := Profiles.profile_of(desk.conjure._checkpoint(), desk.conjure.arch_by_name)
 		if prof != "" and not UI.select_meta(pf_profile, prof):

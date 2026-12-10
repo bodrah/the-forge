@@ -44,6 +44,7 @@ const _SECTION_TEXT := {
 
 func _ready() -> void:
 	_set_window_title()
+	preload("res://scripts/app_update.gd").cleanup_old()   # the file a Windows update left
 	call_deferred("_set_window_title")
 	if OS.get_environment("FORGE_DESK_SELFTEST") == "1":
 		# The self-test never talks to the real Forge: every request fails at
@@ -61,6 +62,8 @@ func _ready() -> void:
 			err = preload("res://scripts/push_stream.gd").self_test()
 		if err == "":
 			err = preload("res://scripts/zoom_view.gd").self_test()
+		if err == "":
+			err = preload("res://scripts/app_update.gd").self_test()
 		if err == "":
 			err = preload("res://scripts/local_forge.gd").self_test()
 		if err == "":
@@ -162,7 +165,7 @@ func _boot() -> void:
 		return
 	_show_splash("Checking the login…")
 	if ForgeApi.has_session():
-		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status")
+		var res: Dictionary = await ForgeApi.request("GET", "/api/auth/status", null, false, 15.0)
 		if not is_inside_tree():
 			return
 		if res.ok and bool(res.json.get("authenticated", false)):

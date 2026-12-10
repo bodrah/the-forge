@@ -35,12 +35,25 @@ var _full_missing_at := -PROBE_FULL_MS
 var _last_done := -1
 var _last_status := ""
 var _opened_at := 0
+var _heard_at := 0       # last time any byte came in (a dead link sends none)
+
+const CONNECT_MS := 15000    # no answer to the request in this time: try again
+const SILENT_MS := 120000    # reading, but nothing at all for this long: try again
+
+
+func _ready() -> void:
+	# The link came back: open the stream again now, not at the next retry.
+	ForgeApi.link_changed.connect(func(on: bool):
+		if on:
+			_retry_at = 0
+		elif _client:
+			_close(5000))
 
 
 func _process(_delta: float) -> void:
-	if not enabled or not ForgeApi.has_session():
+	if not enabled or not ForgeApi.has_session() or not ForgeApi.online:
 		if _client:
-			_close(30000)
+			_close(30000 if ForgeApi.online else 5000)
 		return
 	if _client == null:
 		if Time.get_ticks_msec() >= _retry_at:
@@ -48,6 +61,13 @@ func _process(_delta: float) -> void:
 		return
 	_client.poll()
 	var st := _client.get_status()
+	var now := Time.get_ticks_msec()
+	if _step < 3 and now - _opened_at > CONNECT_MS:
+		_close(10000)
+		return
+	if _step == 3 and now - _heard_at > SILENT_MS:
+		_close(1000)
+		return
 	match st:
 		HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING, HTTPClient.STATUS_REQUESTING:
 			return
@@ -63,10 +83,12 @@ func _process(_delta: float) -> void:
 					_refused(code)
 					return
 				_step = 3
+				_heard_at = now
 				if _path == BOARD:
 					_set_live(true)
 			var chunk := _client.read_response_body_chunk()
 			if chunk.size():
+				_heard_at = now
 				feed_bytes(chunk)
 		_:
 			_ended()

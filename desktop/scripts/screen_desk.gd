@@ -376,6 +376,9 @@ func _ready() -> void:
 	add_child(_text_win)
 
 	ForgeApi.notice.connect(_on_notice)
+	ForgeApi.link_changed.connect(_on_link)
+	if not ForgeApi.online:
+		_on_link.call_deferred(false)
 	_timer = Timer.new()
 	_timer.wait_time = 2.0
 	_timer.timeout.connect(_poll)
@@ -488,6 +491,27 @@ func set_tab_busy(reason: String, on: bool, text: String) -> void:
 		_notice_until = 0
 	elif _notice_until == 0:
 		_notice.text = ""
+
+
+## The link to the Forge dropped or came back. Offline, every page keeps
+## showing its saved data; back online, everything reads fresh at once.
+func _on_link(on: bool) -> void:
+	if not is_inside_tree():
+		return
+	if on:
+		_host_label.remove_theme_color_override("font_color")
+		_host_label.text = ForgeApi.base_url
+		show_notice("Back online.")
+		_health_tick = 0
+		_poll()
+		_poll_counts()
+		request_refresh(true)
+		if gallery_panel and gallery_panel.has_method("on_link_back"):
+			gallery_panel.on_link_back()
+	else:
+		_host_label.add_theme_color_override("font_color", Art.DANGER)
+		_host_label.text = "%s\nNo link · showing saved data" % ForgeApi.base_url
+		show_notice("Lost the link to the Forge. Showing saved data until it is back.", true)
 
 
 func show_notice(text: String, is_error := false) -> void:

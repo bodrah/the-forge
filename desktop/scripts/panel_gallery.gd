@@ -375,6 +375,9 @@ func setup(owner: Control) -> void:
 func start_auto_refresh() -> void:
 	if _refresh_timer and _refresh_timer.is_stopped():
 		_refresh_timer.start()
+	# Showing saved pictures (no link, or no picture drive): look again now.
+	if loaded and not _loading and (_drive_out or status.text == NOTE_OFFLINE):
+		reload()
 
 
 func stop_auto_refresh() -> void:
@@ -401,10 +404,33 @@ func ensure_loaded() -> void:
 		reload()
 
 
+## Offline and "picture drive gone" notes this page put in its status line.
+const NOTE_OFFLINE := "No link to the Forge · showing saved pictures"
+const NOTE_DRIVE := "The Forge cannot see its picture drive · showing saved pictures"
+var _drive_out := false      # the Forge listed no pictures at all while we had some
+var _relayout := false       # lay the grid out again even if the list is unchanged
+var _list_source := ""       # the source the list on screen belongs to
+
+
 func reload() -> void:
 	if _loading:
 		return
 	_loading = true
+	var source := _chosen(_source, "all").uri_encode()
+	var url := "/api/gallery?source=%s" % source
+	# First look: the saved list shows at once, the fresh one replaces it later.
+	if not loaded:
+		var saved := ForgeApi.saved_text(url)
+		if saved != "":
+			var decoded: Array = await ForgeApi._decode(saved.to_utf8_buffer())
+			if not is_inside_tree():
+				_loading = false
+				return
+			if typeof(decoded[1]) == TYPE_DICTIONARY:
+				await _take_list(decoded[1], saved, source)
+				if not is_inside_tree():
+					_loading = false
+					return
 	# The 30 s auto refresh stays quiet; only the first load shows the bar.
 	if not loaded:
 		_show_busy("Loading the gallery…")
@@ -413,8 +439,7 @@ func reload() -> void:
 		_loading = false
 		_show_busy("")
 		return
-	var source := _chosen(_source, "all").uri_encode()
-	var res: Dictionary = await ForgeApi.request("GET", "/api/gallery?source=%s" % source, null, false, 0.0, false)
+	var res: Dictionary = await ForgeApi.request("GET", url, null, false, 180.0, false, false)
 	if not is_inside_tree():
 		_loading = false
 		_show_busy("")
@@ -422,34 +447,77 @@ func reload() -> void:
 	if not res.ok:
 		_loading = false
 		_show_busy("")
-		count_label.text = "Gallery did not load"
 		status.add_theme_color_override("font_color", Art.DANGER)
-		status.text = res.error
+		if loaded and _list_source == source:
+			status.text = NOTE_OFFLINE      # keep the pictures on screen
+		else:
+			count_label.text = "Gallery did not load"
+			status.text = res.error
 		return
+	var got = res.json.get("items", [])
+	var got_n: int = (got as Array).size() if typeof(got) == TYPE_ARRAY else 0
+	if got_n == 0 and not _all.is_empty() and _list_source == source:
+		# The Forge answered but lists no pictures at all: its picture drive (D:)
+		# is gone. Keep the saved pictures; the 30 s refresh brings the real list
+		# back when the drive returns. The empty answer is never saved.
+		_drive_out = true
+		_loading = false
+		_show_busy("")
+		status.add_theme_color_override("font_color", Art.DANGER)
+		status.text = NOTE_DRIVE
+		return
+	if res.get("offline", false):
+		status.add_theme_color_override("font_color", Art.DANGER)
+		status.text = NOTE_OFFLINE
+	else:
+		if _drive_out:
+			_drive_out = false
+			_relayout = true        # pictures that failed while it was gone load now
+			_cache_skip.clear()
+		if status.text == NOTE_OFFLINE or status.text == NOTE_DRIVE:
+			status.text = ""
+			status.remove_theme_color_override("font_color")
+		if got_n > 0:
+			ForgeApi.save_text(url, str(res.get("text", "")))
 	# Same answer as last time: nothing new, so leave the grid exactly as it is.
 	var sig := str(res.get("text", "")).hash()
-	if loaded and sig == _list_sig:
+	if loaded and sig == _list_sig and _list_source == source and not _relayout:
 		_loading = false
 		_show_busy("")
 		return
-	_list_sig = sig
-	var items = res.json.get("items", [])
+	_relayout = false
+	await _take_list(res.json, str(res.get("text", "")), source)
+	_loading = false
+	_show_busy("")
+
+
+## The link came back: read the list again and lay the grid out again, so
+## pictures that could not load while it was gone load now.
+func on_link_back() -> void:
+	_relayout = true
+	_cache_skip.clear()
+	if loaded and not _loading:
+		reload()
+
+
+## Put one gallery answer on screen. `_loading` stays as the caller set it.
+func _take_list(data: Dictionary, text: String, source: String) -> void:
+	_list_sig = text.hash()
+	_list_source = source
+	var items = data.get("items", [])
 	var total := 0
 	if typeof(items) == TYPE_ARRAY:
 		total = items.size()
 	_show_busy("Laying out %d pictures…" % total)
 	await get_tree().process_frame
 	if not is_inside_tree():
-		_loading = false
-		_show_busy("")
 		return
 	_all = items if typeof(items) == TYPE_ARRAY else []
-	var boxes = res.json.get("boxes", [])
+	var boxes = data.get("boxes", [])
 	_boxes = boxes if typeof(boxes) == TYPE_ARRAY else []
 	_rebuild_boxes()
 	loaded = true
 	_apply_filter(true)
-	_loading = false
 	_show_busy("")
 	_kick_prefetch()
 	if _videos.button_pressed:
