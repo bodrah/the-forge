@@ -206,6 +206,8 @@ def list_checkpoints_from_comfy(cfg: dict) -> tuple[list[str], str | None]:
     """
     Return (names, error). Names are exactly as Comfy CheckpointLoaderSimple lists them.
     """
+    if cfg.get("_paid"):
+        return [], None             # the CivitAI box makes Krea 2 pictures only
     try:
         from prompt_factory.comfy.client import ComfyClient
 
@@ -226,6 +228,8 @@ def list_checkpoints_from_comfy(cfg: dict) -> tuple[list[str], str | None]:
 
 def list_checkpoints_from_disk(cfg: dict) -> list[str]:
     """Fallback: scan model_roots/checkpoints for .safetensors."""
+    if cfg.get("_paid"):
+        return []                   # files on this PC say nothing about the CivitAI box
     roots = []
     paths = cfg.get("paths") or {}
     for r in paths.get("model_roots") or []:
@@ -254,6 +258,10 @@ def list_checkpoints_from_disk(cfg: dict) -> list[str]:
 
 def list_unet_models_from_comfy(cfg: dict) -> tuple[list[str], str | None]:
     """UNETLoader + UnetLoaderGGUF filenames for Flux/Anima diffusion models."""
+    if cfg.get("_paid"):
+        from prompt_factory.civitai_box import book
+
+        return book.names("diffusion_models", cfg), None
     try:
         from prompt_factory.comfy.client import ComfyClient
 
@@ -281,6 +289,8 @@ def list_unet_models_from_comfy(cfg: dict) -> tuple[list[str], str | None]:
 
 
 def list_unet_models_from_disk(cfg: dict) -> list[str]:
+    if cfg.get("_paid"):
+        return []
     roots = []
     paths = cfg.get("paths") or {}
     for r in paths.get("model_roots") or []:

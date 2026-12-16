@@ -3,9 +3,17 @@ extends Control
 const Art = preload("res://scripts/forge_art.gd")
 const Thumbs = preload("res://scripts/thumb_grid.gd")
 const VList = preload("res://scripts/vlist.gd")
+const BUZZ := {"blue": Color("4dabf7"), "green": Color("51cf66"), "yellow": Color("fcc419")}
 
 var desk: Control
 var summary: Label
+# Which render boxes work: one tick per box. CivitAI also has SFW / NSFW (which
+# Buzz pays), how many jobs at once, and the Buzz that is left.
+var boxes_row: HFlowContainer
+var _boxes: Array = []
+var _boxes_sig := ""
+var _buzz: Dictionary = {}
+var _buzz_at := -100000
 var progress_label: Label
 var bar: ProgressBar
 var hold_button: Button
@@ -72,6 +80,12 @@ func _ready() -> void:
 	summary = Label.new()
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(summary)
+
+	boxes_row = HFlowContainer.new()
+	boxes_row.add_theme_constant_override("h_separation", 8)
+	boxes_row.add_theme_constant_override("v_separation", 6)
+	boxes_row.visible = false
+	box.add_child(boxes_row)
 
 	# Progress board: status, the whole queue, and the picture rendering now.
 	var board := HBoxContainer.new()
@@ -332,6 +346,7 @@ func on_queue(payload: Dictionary) -> void:
 		if str(_meta.get("pause_reason", "")) != "":
 			summary.text += " (" + str(_meta.get("pause_reason")) + ")"
 	hold_button.text = "Resume" if paused else "Pause"
+	on_boxes(payload.get("boxes", []))
 	_total = int(payload.get("total", jobs.size()))
 	_limit = maxi(1, int(payload.get("limit", _limit)))
 	var off := int(payload.get("offset", 0)) if paged else 0
@@ -345,6 +360,97 @@ func on_queue(payload: Dictionary) -> void:
 		list.set_total(_total)
 		list.refresh()
 	_check_cover()
+
+
+# ── Which boxes work ─────────────────────────────────────────────────────
+## `rows` comes with the queue. An old server sends none: then nothing is shown.
+func on_boxes(rows) -> void:
+	_boxes = rows if typeof(rows) == TYPE_ARRAY else []
+	var sig := JSON.stringify(_boxes) + JSON.stringify(_buzz)
+	if sig != _boxes_sig:
+		_boxes_sig = sig
+		_paint_boxes()
+	for b in _boxes:
+		if bool(b.get("paid", false)) and is_visible_in_tree() and Time.get_ticks_msec() - _buzz_at > 60000:
+			_load_buzz()
+
+
+func _paint_boxes() -> void:
+	for c in boxes_row.get_children():
+		boxes_row.remove_child(c)
+		c.queue_free()
+	boxes_row.visible = not _boxes.is_empty()
+	for b in _boxes:
+		var id := str(b.get("id", ""))
+		var on := bool(b.get("on", false))
+		var card := PanelContainer.new()
+		var pad := MarginContainer.new()
+		for side in ["left", "right"]:
+			pad.add_theme_constant_override("margin_" + side, 8)
+		card.add_child(pad)
+		var col := VBoxContainer.new()
+		pad.add_child(col)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		col.add_child(line)
+		var tick := CheckBox.new()
+		tick.text = str(b.get("name", id))
+		tick.button_pressed = on
+		if on:
+			tick.add_theme_color_override("font_color", Art.ACID)
+			tick.add_theme_color_override("font_pressed_color", Art.ACID)
+		tick.toggled.connect(func(v: bool): _set_box(id, {"on": v}))
+		line.add_child(tick)
+		if bool(b.get("paid", false)):
+			var mode := OptionButton.new()
+			mode.add_item("SFW")
+			mode.add_item("NSFW")
+			mode.select(1 if str(b.get("mode", "sfw")) == "nsfw" else 0)
+			mode.item_selected.connect(func(k: int): _set_box(id, {"mode": "nsfw" if k == 1 else "sfw"}))
+			line.add_child(mode)
+			var slots := OptionButton.new()
+			for n in range(1, 21):
+				slots.add_item("%d at once" % n)
+			slots.select(clampi(int(b.get("slots", 4)), 1, 20) - 1)
+			slots.item_selected.connect(func(k: int): _set_box(id, {"slots": k + 1}))
+			line.add_child(slots)
+			for kind in BUZZ:
+				if _buzz.has(kind):
+					var buzz := Label.new()
+					buzz.text = "⚡ " + _n(int(_buzz[kind]))
+					buzz.add_theme_color_override("font_color", BUZZ[kind])
+					line.add_child(buzz)
+		if str(b.get("why", "")) != "":
+			var why := Label.new()
+			why.text = str(b["why"])
+			why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			why.custom_minimum_size = Vector2(320, 0)
+			why.add_theme_color_override("font_color", Art.DANGER)
+			col.add_child(why)
+		boxes_row.add_child(card)
+
+
+func _set_box(id: String, change: Dictionary) -> void:
+	var res: Dictionary = await ForgeApi.request("POST", "/api/instances/%s/set" % id.uri_encode(), change)
+	if not is_inside_tree():
+		return
+	if res.ok and typeof(res.json.get("box")) == TYPE_DICTIONARY:
+		for k in _boxes.size():
+			if str(_boxes[k].get("id", "")) == id:
+				_boxes[k] = res.json["box"]
+	else:
+		ForgeApi.notify(str(res.error), true)
+	_boxes_sig = ""
+	on_boxes(_boxes)
+
+
+func _load_buzz() -> void:
+	_buzz_at = Time.get_ticks_msec()
+	var res: Dictionary = await ForgeApi.request("GET", "/api/civitai/buzz", null, false, 30.0)
+	if not is_inside_tree() or not res.ok or not res.json.has("blue"):
+		return
+	_buzz = {"blue": res.json["blue"], "green": res.json.get("green", 0), "yellow": res.json.get("yellow", 0)}
+	on_boxes(_boxes)
 
 
 func _on_view(_first: int, _count: int) -> void:

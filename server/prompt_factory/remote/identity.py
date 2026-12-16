@@ -81,67 +81,88 @@ def save_alias(key: str, per_box: dict[str, str]) -> None:
                                encoding="utf-8")
 
 
-def match_names(boxes: dict[str, list[str]], threshold: float = 0.6) -> dict[str, Any]:
-    """Pair up the same model across boxes by best-guess name matching.
+def _base(name: str) -> str:
+    return name.replace("\\", "/").rsplit("/", 1)[-1].lower()
 
-    boxes: {box_id: [names the engine reports]}. Two boxes supported (that is
-    the fleet). Returns:
-      matched — [{key, per_box, score, by}] sorted by display name;
-                key is the LOCAL spelling when local participates
-      only    — {box: [unmatched names]}
+
+def match_names(boxes: dict[str, list[str]], threshold: float = 0.6,
+                exact_only: tuple[str, ...] | set[str] = ()) -> dict[str, Any]:
+    """Pair up the same model across ANY NUMBER of boxes, best guess on the names.
+
+    boxes: {box_id: [names the engine reports]}. The boxes join one after the
+    other: the first box's names start the groups, and each next box puts its
+    names into the groups that fit (same file name first, then the best guess).
+    exact_only: boxes where a guess is not good enough (a wrong guess there
+    costs money). Returns:
+      matched — [{key, per_box, score, by}] sorted by display name, for every
+                model that at least TWO boxes have. per_box names only the boxes
+                that have it; key is the first box's spelling.
+      only    — {box: [names no other box has]}
     """
     ids = list(boxes)
-    aliases = _load_aliases()
     used: dict[str, set[str]] = {b: set() for b in ids}
-    matched: list[dict[str, Any]] = []
+    groups: list[dict[str, Any]] = []
 
     # user-confirmed aliases outrank every guess
-    for key, per_box in aliases.items():
-        if all(per_box.get(b) in (boxes.get(b) or []) for b in ids):
-            matched.append({"key": key, "per_box": dict(per_box), "score": 1.0,
-                            "by": "alias"})
-            for b in ids:
-                used[b].add(per_box[b])
+    for key, per_box in _load_aliases().items():
+        have = {b: per_box[b] for b in ids if per_box.get(b) in (boxes.get(b) or [])}
+        if len(have) >= 2 or (have and len(ids) == 1):
+            groups.append({"key": key, "per_box": have, "score": 1.0, "by": "alias"})
+            for b, n in have.items():
+                used[b].add(n)
 
-    if len(ids) == 2:
-        a, b = ids
-        # exact basename (case/slash-blind) first — free and unambiguous
-        base_b: dict[str, str] = {}
-        for nb in boxes[b]:
-            if nb not in used[b]:
-                base_b.setdefault(nb.replace("\\", "/").rsplit("/", 1)[-1].lower(), nb)
-        for na in boxes[a]:
-            if na in used[a]:
-                continue
-            hit = base_b.get(na.replace("\\", "/").rsplit("/", 1)[-1].lower())
-            if hit and hit not in used[b]:
-                matched.append({"key": na, "per_box": {a: na, b: hit},
-                                "score": 1.0, "by": "exact"})
-                used[a].add(na)
-                used[b].add(hit)
+    for b in ids:
+        # exact file name (case/slash-blind) first — free and unambiguous
+        by_base: dict[str, dict[str, Any]] = {}
+        for g in groups:
+            if b not in g["per_box"]:
+                for n in g["per_box"].values():
+                    by_base.setdefault(_base(n), g)
+        for n in boxes[b]:
+            g = by_base.get(_base(n))
+            if n not in used[b] and g is not None and b not in g["per_box"]:
+                g["per_box"][b] = n
+                used[b].add(n)
+                if g["by"] == "":
+                    g["by"] = "exact"
 
         # then best-guess pairs, highest score first so each name pairs once
-        pairs: list[tuple[float, str, str]] = []
-        for na in boxes[a]:
-            if na in used[a]:
-                continue
-            for nb in boxes[b]:
-                if nb in used[b]:
+        if b not in exact_only:
+            pairs: list[tuple[float, str, str, int]] = []
+            for k, g in enumerate(groups):
+                if b in g["per_box"] or set(g["per_box"]) <= set(exact_only):
                     continue
-                sc = fuzzy_score(na, nb)
-                if sc >= threshold:
-                    pairs.append((sc, na, nb))
-        for sc, na, nb in sorted(pairs, reverse=True):
-            if na in used[a] or nb in used[b]:
-                continue
-            matched.append({"key": na, "per_box": {a: na, b: nb},
-                            "score": sc, "by": "fuzzy"})
-            used[a].add(na)
-            used[b].add(nb)
+                for nb in boxes[b]:
+                    if nb in used[b]:
+                        continue
+                    best = max((fuzzy_score(na, nb), na) for bx, na in g["per_box"].items()
+                               if bx not in exact_only)
+                    if best[0] >= threshold:
+                        pairs.append((best[0], best[1], nb, k))
+            for sc, _na, nb, k in sorted(pairs, reverse=True):
+                g = groups[k]
+                if b in g["per_box"] or nb in used[b]:
+                    continue
+                g["per_box"][b] = nb
+                g["score"], g["by"] = min(g["score"], sc), "fuzzy"
+                used[b].add(nb)
 
-    only = {bx: sorted(n for n in boxes[bx] if n not in used[bx]) for bx in ids}
+        for n in boxes[b]:                       # what fits nowhere starts its own group
+            if n not in used[b]:
+                groups.append({"key": n, "per_box": {b: n}, "score": 1.0, "by": ""})
+                used[b].add(n)
+
+    need = min(2, len(ids))                      # one box alone: it has "all" of its models
+    matched = [g for g in groups if len(g["per_box"]) >= need]
+    for g in matched:
+        g["by"] = g["by"] or "exact"
+    only: dict[str, list[str]] = {b: [] for b in ids}
+    for g in groups:
+        if len(g["per_box"]) < need:
+            for b, n in g["per_box"].items():
+                only[b].append(n)
     matched.sort(key=lambda e: e["key"].lower())
-    return {"matched": matched, "only": {k: v for k, v in only.items() if v}}
+    return {"matched": matched, "only": {k: sorted(v) for k, v in only.items() if v}}
 
 
 def translate(name: str, box_id: str, matched: list[dict[str, Any]]) -> str:

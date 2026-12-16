@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
@@ -89,7 +90,9 @@ fun QueueScreen(modifier: Modifier = Modifier) {
     val win = state?.jobs.orEmpty()
     val winAt = state?.offset ?: 0
     val total = state?.total ?: 0
-    FollowWindow(list, 0, total, winAt, win.size) { want = it }
+    val boxes = state?.boxes.orEmpty()
+    val lead = if (boxes.isEmpty()) 0 else 1       // the boxes card sits above row 1
+    FollowWindow(list, lead, total, winAt, win.size) { want = it }
 
     Column(modifier.fillMaxSize()) {
         QueueBar(
@@ -174,7 +177,7 @@ fun QueueScreen(modifier: Modifier = Modifier) {
         val doneCount = state?.counts?.get("done") ?: 0
 
         // ⏮ Start · Row [N] of M · ⏭ End
-        RowJumpBar(list, 0, total)
+        RowJumpBar(list, lead, total)
 
         LazyColumn(
             state = list,
@@ -182,6 +185,9 @@ fun QueueScreen(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            if (boxes.isNotEmpty()) item(key = "boxes") {
+                BoxesCard(boxes, onChanged = { scope.launch { refresh() } }, onError = { error = it })
+            }
             if (loading && total == 0) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
@@ -249,6 +255,91 @@ fun QueueScreen(modifier: Modifier = Modifier) {
                     cancelledNow = state?.counts?.get("cancelled") ?: 0,
                 )
             }
+        }
+    }
+}
+
+/** Which boxes work: one tick per box. CivitAI also has SFW / NSFW (which Buzz pays), jobs at once, and its Buzz. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxesCard(boxes: List<BoxRow>, onChanged: () -> Unit, onError: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var buzz by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    val paid = boxes.any { it.paid }
+
+    LaunchedEffect(paid) {
+        while (paid) {
+            runCatching { ForgeApi.buzz() }.onSuccess { buzz = it }.onFailure { if (it is CancellationException) throw it }
+            delay(60_000)
+        }
+    }
+
+    fun set(id: String, field: String, value: Any) {
+        busy = true
+        scope.launch {
+            try { ForgeApi.setBox(id, field, value); onError(null); onChanged() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { onError((e as? ForgeError)?.friendly ?: e.message) }
+            finally { busy = false }
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                boxes.forEach { b ->
+                    FilterChip(
+                        selected = b.on, enabled = !busy,
+                        onClick = { set(b.id, "on", !b.on) },
+                        leadingIcon = if (b.on) ({ Icon(Icons.Default.Check, contentDescription = "on") }) else null,
+                        label = { Text(b.name) },
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            runCatching { Forge.postLong("/api/video/queue/rebalance", emptyMap()) }
+                                .onSuccess { onChanged() }.onFailure { onError(Forge.friendly(it)) }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy && boxes.size > 1,
+                    contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(48.dp).padding(vertical = 8.dp),
+                ) { Text("⚖ Rebalance") }
+            }
+            boxes.filter { it.paid }.forEach { b ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+                    listOf("sfw" to "SFW", "nsfw" to "NSFW").forEach { (v, t) ->
+                        FilterChip(selected = b.mode == v, enabled = !busy, onClick = { set(b.id, "mode", v) }, label = { Text(t) })
+                    }
+                    SlotsChip(b.slots, !busy) { set(b.id, "slots", it) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(Color(0xFF4DABF7), Color(0xFF51CF66), Color(0xFFFCC419)).forEachIndexed { i, c ->
+                            buzz.getOrNull(i)?.let {
+                                Text("⚡ ${commas(it)}", color = c, style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(vertical = 14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            boxes.filter { it.why.isNotBlank() }.forEach {
+                Text("${it.name}: ${it.why}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+/** "4 at once": how many jobs the CivitAI box makes at the same time. */
+@Composable
+private fun SlotsChip(slots: Int, enabled: Boolean, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(selected = false, enabled = enabled, onClick = { open = true }, label = { Text("$slots at once") })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (1..20).forEach { n -> DropdownMenuItem(text = { Text("$n at once") }, onClick = { open = false; onPick(n) }) }
         }
     }
 }

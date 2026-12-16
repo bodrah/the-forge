@@ -37,6 +37,7 @@ var inflight := 0
 var online := true
 var _cfg := ConfigFile.new()
 var _live: Dictionary = {}             # HTTPRequest -> start msec
+var _jobs: Dictionary = {}             # worker jobs that still run
 var _probe_http: HTTPRequest
 var _probing := false
 var _next_probe := 0
@@ -120,10 +121,12 @@ func _done(result: Dictionary) -> Dictionary:
 ## `_threaded` is kept for old callers and ignored: see the note at the top.
 ## `save` = keep this GET's answer on disk for offline use (pages that check
 ## an answer before keeping it pass false and call save_text themselves).
-func request(method: String, path: String, payload = null, as_bytes := false, timeout := 60.0, _threaded := true, save := true) -> Dictionary:
+## `chunk` = how much is read in one frame. A very big answer uses a small one,
+## because it is unpacked on the main thread.
+func request(method: String, path: String, payload = null, as_bytes := false, timeout := 60.0, _threaded := true, save := true, chunk := 1048576) -> Dictionary:
 	if not online:
 		return await _offline_answer(method, path, as_bytes)
-	var res: Dictionary = await _send(method, path, payload, as_bytes, timeout)
+	var res: Dictionary = await _send(method, path, payload, as_bytes, timeout, false, chunk)
 	if res.get("_no_link", false):
 		var saved: Dictionary = await _offline_answer(method, path, as_bytes)
 		return saved if saved.ok else res
@@ -134,12 +137,12 @@ func request(method: String, path: String, payload = null, as_bytes := false, ti
 	return res
 
 
-func _send(method: String, path: String, payload, as_bytes: bool, timeout: float, probe := false) -> Dictionary:
+func _send(method: String, path: String, payload, as_bytes: bool, timeout: float, probe := false, chunk := 1048576) -> Dictionary:
 	inflight += 1
 	var http := HTTPRequest.new()
 	http.timeout = timeout
 	http.use_threads = false
-	http.download_chunk_size = 1024 * 1024
+	http.download_chunk_size = chunk
 	http.accept_gzip = true
 	add_child(http)
 	if probe:
@@ -208,17 +211,31 @@ func _decode(body: PackedByteArray) -> Array:
 	if body.size() < BIG_BODY:
 		var small := body.get_string_from_utf8()
 		return [small, JSON.parse_string(small)]
-	var box := {}
-	var task := WorkerThreadPool.add_task(func():
+	return await in_worker(func():
 		var big := body.get_string_from_utf8()
 		var json := JSON.new()
-		box["data"] = json.data if json.parse(big) == OK else null
-		box["text"] = big
+		return [big, json.data if json.parse(big) == OK else null]
 	)
+
+
+## Run `work` beside the window and give back its answer; the window keeps drawing.
+## `work` must not touch nodes, or lists that the window changes meanwhile.
+func in_worker(work: Callable):
+	var box := []
+	var task := WorkerThreadPool.add_task(func(): box.append(work.call()))
+	_jobs[task] = true
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
+	_jobs.erase(task)
 	WorkerThreadPool.wait_for_task_completion(task)
-	return [str(box.get("text", "")), box.get("data")]
+	return box[0] if not box.is_empty() else null
+
+
+## The app closes: a job that still runs would crash it, so let it finish.
+func _exit_tree() -> void:
+	for task in _jobs:
+		WorkerThreadPool.wait_for_task_completion(task)
+	_jobs.clear()
 
 
 func request_raw(method: String, path: String, raw: PackedByteArray, content_type := "application/octet-stream", timeout := 600.0) -> Dictionary:
@@ -384,6 +401,12 @@ func saved_text(path: String) -> String:
 	if text != "" and text.length() < 256 * 1024:
 		_saved_mem[path] = text
 	return text
+
+
+## Where the copy of GET `path` is kept, for a page that reads and writes it itself.
+func saved_file(path: String) -> String:
+	DirAccess.make_dir_recursive_absolute(SAVED_DIR)
+	return _saved_file(path)
 
 
 func _saved_file(path: String) -> String:

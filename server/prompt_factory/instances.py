@@ -17,6 +17,9 @@ Each instance is a plain dict:
     api_key   optional; sent as a Bearer token when set
     features  which jobs this box may be offered (see FEATURES)
     enabled   false hides it everywhere without deleting it
+    paid      true = every picture costs money (the CivitAI box). Such a box is
+              never the default, only takes the owner's picture jobs, and is
+              off until it is switched on (see box_state.py)
 """
 from __future__ import annotations
 
@@ -79,6 +82,7 @@ def normalize(inst: dict[str, Any]) -> dict[str, Any]:
         "engine_output": str(inst.get("engine_output") or ""),
         "features": [f for f in feats if f in FEATURES],
         "enabled": bool(inst.get("enabled", True)),
+        "paid": bool(inst.get("paid", False)),
         # True for a box that dialled IN over the agent link. Such a box is
         # live-only: it exists while its agent is connected and is never
         # written to config.yaml.
@@ -139,6 +143,12 @@ def load(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     raw = cfg.get("comfy_instances")
     if isinstance(raw, list) and raw:
         fixed = [normalize(i) for i in raw if isinstance(i, dict)]
+        # This PC plus the CivitAI box: ComfyUI's port can change (comfy/discover.py
+        # writes the new one to paths.comfy_url), so this PC's row follows it.
+        own = [i for i in fixed if not i["paid"]]
+        url = (cfg.get("paths") or {}).get("comfy_url")
+        if len(own) == 1 and len(fixed) > 1 and own[0]["id"] == DEFAULT_ID and url:
+            own[0]["url"] = normalize({"id": DEFAULT_ID, "url": url})["url"]
     else:
         # Migration path: no list yet — synthesize one from paths.comfy_url so
         # the UI has something to show on first run.
@@ -164,6 +174,7 @@ def load(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 def by_id(cfg: dict[str, Any], iid: str | None) -> dict[str, Any] | None:
     if not iid:
         return None
+    iid = str(iid).split("#", 1)[0]     # "civitai#2" = the second job at once of "civitai"
     for i in load(cfg):
         if i["id"] == iid:
             return i
@@ -173,10 +184,12 @@ def by_id(cfg: dict[str, Any], iid: str | None) -> dict[str, Any] | None:
 def default_instance(cfg: dict[str, Any]) -> dict[str, Any]:
     """The one legacy code paths already talk to."""
     url = (cfg.get("paths") or {}).get("comfy_url") or ""
-    for i in load(cfg):
+    rows = load(cfg)
+    free = [i for i in rows if not i.get("paid")] or rows     # never a box that costs money
+    for i in free:
         if url and i["url"].rstrip("/") == url.rstrip("/"):
             return i
-    return load(cfg)[0]
+    return free[0]
 
 
 def for_feature(cfg: dict[str, Any], feature: str) -> list[dict[str, Any]]:
@@ -310,8 +323,9 @@ def save(cfg_path: Path, instances: list[dict[str, Any]]) -> list[dict[str, Any]
         i.pop("agent", None)
         i.pop("agent_id", None)
     data["comfy_instances"] = clean
-    if clean:
-        data.setdefault("paths", {})["comfy_url"] = clean[0]["url"]
+    free = [i for i in clean if not i.get("paid")]
+    if free:
+        data.setdefault("paths", {})["comfy_url"] = free[0]["url"]
 
     cfg_path.with_suffix(cfg_path.suffix + ".bak-instances").write_text(
         cfg_path.read_text(encoding="utf-8"), encoding="utf-8"

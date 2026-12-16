@@ -29,6 +29,8 @@ class ComfyClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.client_id = str(uuid.uuid4())
+        # "sfw" / "nsfw" for one job on the CivitAI box. None = the box's own switch.
+        self.civitai_mode: str | None = None
 
     def alive(self) -> bool:
         try:
@@ -42,9 +44,14 @@ class ComfyClient:
         r.raise_for_status()
         return r.json()
 
-    def interrupt(self) -> None:
+    def interrupt(self, prompt_id: str | None = None) -> None:
+        """prompt_id: the CivitAI box runs several jobs at once and stops only
+        the one that is named. ComfyUI stops whatever is on its GPU."""
+        kw: dict[str, Any] = {}
+        if prompt_id and self.base_url.endswith("/civitai"):
+            kw["json"] = {"prompt_id": prompt_id}
         try:
-            requests.post(f"{self.base_url}/interrupt", timeout=5)
+            requests.post(f"{self.base_url}/interrupt", timeout=5, **kw)
         except requests.RequestException:
             pass
 
@@ -87,6 +94,8 @@ class ComfyClient:
 
     def queue_prompt(self, workflow: dict[str, Any]) -> str:
         payload = {"prompt": self._localize_model_names(workflow), "client_id": self.client_id}
+        if self.civitai_mode and self.base_url.endswith("/civitai"):
+            payload["extra_data"] = {"civitai_mode": self.civitai_mode}
         r = requests.post(
             f"{self.base_url}/prompt",
             json=payload,
@@ -327,7 +336,7 @@ class ComfyClient:
         try:
             while time.time() < deadline:
                 if should_cancel and should_cancel():
-                    self.interrupt()
+                    self.interrupt(prompt_id)
                     raise ComfyError(f"cancelled waiting for prompt {prompt_id}")
                 hist = self.get_history(prompt_id)
                 if hist and hist.get("outputs"):

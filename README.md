@@ -224,7 +224,24 @@ files into ComfyUI's models folder and adds the ComfyUI nodes it needs.
 When a feature adds ComfyUI nodes, ComfyUI restarts at the end (a picture being made
 stops; waiting pictures stay in the queue).
 
-### 6. Problems
+### 6. Let CivitAI make pictures (optional, costs Buzz)
+
+CivitAI can make pictures for you on its own computers. You pay with **Buzz**, the money of
+the CivitAI site. This needs the CivitAI key (step 2), and the key must be allowed to make pictures.
+
+1. Put a **Krea 2** model on this PC (step 3). Only Krea 2 models work, and CivitAI must have
+   the same file. The Forge finds the right model by the file's content, so the file name does not matter.
+2. Open **Queue**. Next to **This PC** there is now **CivitAI**. It is off. Tick it to switch it on.
+3. Pick **SFW** (pays with blue and green Buzz; CivitAI hides a picture that it rates as adult, and
+   you still pay for it) or **NSFW** (pays with yellow Buzz). Pick how many jobs run at once.
+4. In **Quick Conjure** pick the tab **CivitAI**, or **All boxes**: then every box that is on helps.
+
+CivitAI takes jobs with one picture, without a start picture and without face repaint. The first
+job with a model can wait 10 to 25 minutes, because CivitAI loads the model first.
+Without Buzz, or after 5 hidden or refused pictures in a row, the box switches itself off and says why.
+An import file can say it for each prompt: `"civitai": "sfw"` or `"civitai": "nsfw"`.
+
+### 7. Problems
 
 | What you see | What to do |
 |--------------|-----------|
@@ -234,6 +251,7 @@ stops; waiting pictures stay in the queue).
 | "Nothing answered at 127.0.0.1:8188" (ComfyUI) | Wait a minute: ComfyUI loads after The Forge. Still nothing: read the end of `server\data\comfyui.log`. |
 | The **Checkpoint** list is empty. | Add a model (step 3), then click **Refresh**. |
 | CivitAI downloads fail. | Add the CivitAI key (step 2). |
+| The box **CivitAI** switched itself off. | Read the line next to it in the Queue. Out of Buzz: get more on CivitAI, then tick it again. |
 | "certificate has expired" or "CERTIFICATE_VERIFY_FAILED" | Set the PC's clock right (Windows: Settings > Time & language > Set time automatically). An antivirus that scans web traffic can also cause it. |
 | "Out of memory", or it is very slow on an 8 GB card. | Use a smaller resolution and **Images** 1. Use SDXL or SD 1.5 models, not Flux, on 8 GB. |
 

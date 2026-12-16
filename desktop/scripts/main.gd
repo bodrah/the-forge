@@ -749,6 +749,22 @@ func _exercise_ui(desk) -> String:
 		return "progress did not prime"
 	if not desk._seen_pics.has("Amber/old.webp|1"):
 		return "progress did not remember the picture"
+	var boards: Array = desk.lanes_of({"instances": [
+		{"id": "a", "state": {"on": true, "slots": 3}}, {"id": "b", "state": {"on": false}}, {"id": "c"}]})
+	if boards != ["a", "a#2", "a#3"]:
+		return "boards %s" % str(boards)
+	var made := "%d000000000" % int(Time.get_unix_time_from_system())
+	if desk._note_pictures({"finished_images": [{"rel_path": "Bea/2020-01-01/old.webp", "v": "1600000000000000000"}, {"rel_path": "Bea/2030-01-01/now.webp", "v": made}]}, true) != 1:
+		return "a board must name only the new picture"
+	if str(desk.gallery_panel._shown[0].get("rel_path", "")) != "Bea/2030-01-01/now.webp" or str(desk.gallery_panel._shown[0].get("run_id", "")) != "Bea":
+		return "the new picture is not first %s" % str(desk.gallery_panel._shown[0])
+	var counted: int = desk.gallery_panel._all.size()
+	desk.gallery_panel._place_finished(desk.gallery_panel._all[0].duplicate(), true)
+	if desk.gallery_panel._all.size() != counted or desk.gallery_panel._pool_total != desk.gallery_panel._shown.size():
+		return "the same picture was added twice"
+	var gal_err: String = _exercise_gallery_merge(desk.gallery_panel)
+	if gal_err != "":
+		return gal_err
 	if desk.gallery_panel.copy_detail_button.text != "Copy detailed prompt":
 		return "copy detailed prompt missing"
 	var area := Rect2(200, 80, 500, 600)
@@ -1229,6 +1245,42 @@ func _exercise_more(desk) -> String:
 	sn.rounds.value = 1
 	sn.paint_jobs([])
 	return _exercise_parity(desk)
+
+
+## A list answer and a folder answer, as the workers build them.
+func _exercise_gallery_merge(gp) -> String:
+	var state: Dictionary = gp._state()
+	var row := func(rel: String, who: String): return {"rel_path": rel, "v": 5, "run_id": rel.get_slice("/", 0), "meta": {"character_name": who}}
+	var body := JSON.stringify({"boxes": [{"id": "x"}], "items": [row.call("A/2026-01-02/a.webp", "Ann"), row.call("B/2026-01-01/b.webp", "Bob")]}).to_utf8_buffer()
+	var got: Dictionary = gp._build(body, "", state, 0)
+	if int(got.n) != 2 or got.same or got.shown.size() != 2 or got.boxes.size() != 1 or got.facets.character != ["Ann", "Bob"]:
+		return "gallery list build %s" % str(got.get("facets"))
+	if not gp._build(body, "", state, int(got.sig)).same:
+		return "the same gallery list was built again"
+	if int(gp._build("{}".to_utf8_buffer(), "", state, 0).n) != 0 or int(gp._build(PackedByteArray(), "", state, 0).n) != 0:
+		return "an empty gallery answer"
+	var light := {"rel_path": "B/2026-01-03/c.webp", "v": "5.0", "run_id": "B"}
+	gp.Filter.index_one(light)
+	var folder := JSON.stringify({"items": [row.call("B/2026-01-03/c.webp", "Cid"), row.call("B/2026-01-01/b.webp", "Bob"), row.call("Z/other.webp", "Zed")]}).to_utf8_buffer()
+	var both: Dictionary = gp._merge([light] + got.all, [folder], ["B"], state)
+	if both.shown.size() != 3 or str(both.shown[0].rel_path) != "B/2026-01-03/c.webp" or both.facets.character != ["Ann", "Bob", "Cid"]:
+		return "gallery folder merge %d %s" % [both.shown.size(), str(both.facets.character)]
+	# A long drop-down list is built when it is opened, and keeps what was picked.
+	var many: Array = []
+	for i in 500:
+		many.append("run %03d" % i)
+	var was_sig = gp._run.get_meta("sig", "")
+	gp._fill(gp._run, many, "run 007", "All runs")
+	if gp._run.item_count != 2 or gp._chosen(gp._run, "") != "run 007":
+		return "long list closed: %d rows, %s" % [gp._run.item_count, gp._chosen(gp._run, "")]
+	gp._fill_on_open(gp._run)
+	if gp._run.item_count != 501 or gp._chosen(gp._run, "") != "run 007":
+		return "long list open: %d rows, %s" % [gp._run.item_count, gp._chosen(gp._run, "")]
+	gp._fill(gp._run, ["A", "B"], "", "All runs")
+	if gp._run.item_count != 3 or gp._chosen(gp._run, "x") != "":
+		return "short list: %d rows" % gp._run.item_count
+	gp._run.set_meta("sig", was_sig)
+	return ""
 
 
 ## Gallery extras + Settings ▸ The Engine Room.

@@ -49,9 +49,29 @@ data class GalleryItem(
     val thumbUrl: String
         get() = Session.url("/api/thumb?path=$enc$stamp&w=480")
 
+    /**
+     * Where the picture stands in the list, as a time in ms. The number in "run_20261216_013228_950" is when the job
+     * STARTED, and jobs start in the order of the line, so a fast box never pushes its pictures past a slow one.
+     * Edits, clips and old batch names carry the time of something else: for those the file's own time counts.
+     */
+    fun lineTime(): Long {
+        val made = v / 1_000_000
+        val m = if ("__edit_" in relPath) null else RUN_NAME.find(relPath)
+        val start = m?.let {
+            runCatching {
+                java.time.LocalDateTime.parse(it.groupValues[1] + it.groupValues[2], RUN_TIME)
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + (it.groupValues[3].toLongOrNull() ?: 0L)
+            }.getOrNull()
+        }
+        return if (start != null && made - start in 0..3_600_000L) start else made
+    }
+
     /** LTX output is animated and large: it is never saved ahead of time at full size. */
     val isVideo: Boolean get() = bucket == "ltx"
 }
+
+private val RUN_NAME = Regex("""run_(\d{8})_(\d{6})(?:_(\d{3}))?""")
+private val RUN_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
 
 @Serializable
 private data class WireGalleryItem(
@@ -305,7 +325,7 @@ object ForgeApi {
                         v = o.v ?: 0L,
                         runId = o.runId ?: "",
                     )
-                }
+                }.map { it.lineTime() to it }.sortedByDescending { it.first }.map { it.second }
             }
         } catch (e: IOException) {
             throw explain(e)
@@ -610,8 +630,22 @@ object ForgeApi {
             running = st?.get("running")?.i() ?: page["counts"].obj()["running"].i(),
             failed = st?.get("failed")?.i() ?: page["counts"].obj()["error"].i(),
             counts = page["counts"].obj().mapValues { it.value.i() },
+            boxes = page["boxes"].objs().map(::boxRow),
         )
     }
+
+    private fun boxRow(o: JsonObject) = BoxRow(
+        id = o["id"].s(), name = o["name"].s(), on = o["on"].b(), why = o["why"].s(),
+        paid = o["paid"].b(), mode = o["mode"].s("sfw"), slots = o["slots"].i(1),
+    )
+
+    /** Switch a render box on or off, or change how the CivitAI box pays. */
+    suspend fun setBox(id: String, field: String, value: Any): BoxRow =
+        boxRow(Forge.post("/api/instances/${enc(id)}/set", field to value)["box"].obj())
+
+    /** The Buzz that is left: blue, green, yellow. */
+    suspend fun buzz(): List<Int> =
+        Forge.get("/api/civitai/buzz").let { listOf(it["blue"].i(), it["green"].i(), it["yellow"].i()) }
 
     /** Move one waiting job to place `position` (1 = next to run). */
     suspend fun queueMove(jobId: String, position: Int) {
@@ -876,6 +910,19 @@ data class QueueState(
     val failed: Int = 0,
     /** Rows per status in the whole line (done and cancelled too). */
     val counts: Map<String, Int> = emptyMap(),
+    /** The render boxes and whether each may work. Empty from an older Forge. */
+    val boxes: List<BoxRow> = emptyList(),
+)
+
+/** One render box on the Queue screen. `why`: why it switched itself off. The rest is for CivitAI only. */
+data class BoxRow(
+    val id: String,
+    val name: String,
+    val on: Boolean,
+    val why: String,
+    val paid: Boolean,
+    val mode: String,
+    val slots: Int,
 )
 
 @Serializable

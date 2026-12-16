@@ -227,6 +227,7 @@ object Forge {
             "jobs" to rows, "total" to ordered.size, "offset" to offset, "limit" to limit,
             "counts" to counts, "meta" to (f["meta"] ?: JsonObject(emptyMap())),
             "lanes" to (f["lanes"] ?: JsonObject(emptyMap())),
+            "boxes" to f["boxes"].list(),
         )).obj()
     }
 

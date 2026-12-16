@@ -34,6 +34,7 @@ const ALIASES := {
 	"face_prompt": ["face_prompt", "face_detail_prompt"],
 	"face_model": ["face_model", "face_checkpoint"],
 	"box": ["box", "machine", "render_box", "gpu_box"],
+	"civitai": ["civitai", "civitai_mode", "civitai_rating", "buzz"],
 }
 
 ## Model families a box must NOT be given (same table as the web page). The rule
@@ -158,7 +159,17 @@ static func normalize(raw: Dictionary) -> Dictionary:
 		out["face_redraw"] = _re("(?i)^(1|true|yes|y|on)$").search(str(o["face_redraw"]).strip_edges()) != null
 	if o.has("loras"):
 		out["loras"] = parse_loras(o["loras"])
+	if o.has("civitai") and civitai_mode(o["civitai"]) != "":
+		out["civitai"] = civitai_mode(o["civitai"])
 	return out
+
+
+## "nsfw" = yellow Buzz, "sfw" = blue and green Buzz, "" = the Queue page's switch.
+static func civitai_mode(v) -> String:
+	var s := str(v).strip_edges().to_lower()
+	if s in ["nsfw", "yellow", "mature"]:
+		return "nsfw"
+	return "sfw" if s in ["sfw", "blue", "green"] else ""
 
 
 ## Prompt over file defaults. A missing field falls through; loras [] means none.
@@ -426,6 +437,7 @@ static func body_for(item: Dictionary, page: Dictionary, check: Dictionary, arch
 		"count": int(item.get("count", page.get("count", 1))),
 		"lora_names": _lora_names(loras),
 		"seed": seed,
+		"civitai": item.get("civitai", null),
 	}
 
 

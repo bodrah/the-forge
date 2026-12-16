@@ -158,25 +158,96 @@ static func _state() -> Dictionary:
 	}
 
 
+## The regular expressions are made once, before a worker thread can ask for
+## them: two threads must never add to the same table.
+const PATTERNS := [
+	"(^|/)ltx(/|_)", "-?\"[^\"]*\"|\\S+", "^\\d{4}-\\d{2}-\\d{2}",
+	"(?:^|/)(\\d{4}-\\d{2}-\\d{2})(?:/|$)", "run_(\\d{4})(\\d{2})(\\d{2})_",
+	"__edit_(\\d{6})(?:\\.|$)", "(?:^|/)(\\d{4})-(\\d{2})-(\\d{2})(?:/|$)",
+	"run_(\\d{8})_(\\d{6})(?:_(\\d{3}))?",
+	"^(.*?)(?:_anim|_\\d{5}_)\\.(mp4|webm|mkv|mov|webp)$", "_anim\\.[a-z0-9]+$",
+	"\\.pre_face\\.[a-z0-9]+$",
+]
+## The only facts the list needs. The rest (prompts ...) stays on the Forge, and
+## in "__hay" for the search box: 26,000 full rows took gigabytes of memory.
+const KEEP_META := ["batch_name", "checkpoint", "character_name", "category", "seed", "created_at", "kind", "size", "frames", "fps"]
+
+
+static func warm() -> void:
+	for p in PATTERNS:
+		_re(p)
+
+
+## Work out, once per picture, everything the filters and the sort ask for.
+## Reading a list that went through here changes nothing in it, so a worker
+## thread and the window can use the same rows at the same time.
+static func index(items: Array) -> void:
+	for item in items:
+		if typeof(item) == TYPE_DICTIONARY and not item.has("__stamp"):
+			index_one(item)
+
+
+static func index_one(item: Dictionary) -> void:
+	var meta := _meta(item)
+	haystack(item)
+	item["__video"] = is_video(item)
+	item["__pre"] = _is_pre_face(item)
+	item["__clip"] = _clip_key(item)
+	item["__date"] = item_date(item)
+	item["__run"] = _text(item.get("run_id", ""))
+	var box := _text(item.get("instance", item.get("box", "")))
+	item["__box"] = box if box != "" else "__default__"
+	item["__batch"] = _text(meta.get("batch_name", ""))
+	item["__model"] = _text(meta.get("checkpoint", ""))
+	item["__char"] = _text(meta.get("character_name", ""))
+	item["__cat"] = _text(meta.get("category", "")).to_upper()
+	item["__stamp"] = item_stamp(item)
+	var slim := {}
+	for key in KEEP_META:
+		if meta.has(key):
+			slim[key] = meta[key]
+	item["meta"] = slim
+
+
 static func prepare(items: Array, webp: Array, state: Dictionary) -> Dictionary:
+	index(items)
+	index(webp)
+	var run := str(state.get("run", ""))
+	var every_box := bool(state.get("boxes_all", true))
+	var allowed: Array = state.get("boxes_on", [])
+	var face := str(state.get("face", "post"))
+	var want_video := bool(state.get("show_videos", false)) or str(state.get("mtype", "")) == "video"
+	var clips := false
 	var pool: Array = []
 	for item in items:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
-		if not _passes_scope(item, state):
+		if run != "" and item["__run"] != run:
 			continue
+		if not every_box and not allowed.has(item["__box"]):
+			continue
+		if face != "all" and item["__pre"] != (face == "pre"):
+			continue
+		if item["__video"] and not want_video:
+			continue
+		if item["__clip"] != "":
+			clips = true
 		pool.append(item)
 	if bool(state.get("show_videos", false)):
 		for extra in webp:
 			if typeof(extra) == TYPE_DICTIONARY:
 				pool.append(extra)
-	pool = _dedupe_clips(pool)
+				clips = true
+	if clips:
+		pool = _dedupe_clips(pool)
 	var total := pool.size()
 	var shown := _narrow(pool, state)
 	return {"shown": shown, "total": total}
 
 
 static func is_video(item: Dictionary) -> bool:
+	if item.has("__video"):
+		return item["__video"]
 	var meta := _meta(item)
 	if str(meta.get("kind", "")) == "ltx_i2v_animated_webp":
 		return true
@@ -190,117 +261,130 @@ static func is_video(item: Dictionary) -> bool:
 	return _re("(^|/)ltx(/|_)").search(posix) != null
 
 
-static func facet_values(items: Array, state: Dictionary, pick: String) -> Array:
-	var seen := {}
-	for item in items:
-		if typeof(item) != TYPE_DICTIONARY or not _passes_run_box(item, state):
-			continue
-		var value := _text(_meta(item).get(pick, ""))
-		if value != "":
-			seen[value] = true
-	var vals: Array = seen.keys()
-	vals.sort_custom(func(a, b): return str(a).naturalnocasecmp_to(str(b)) < 0)
-	return vals
-
-
-static func run_ids(items: Array) -> Array:
-	var seen := {}
+## What the drop-down lists offer, in one pass over the pictures.
+static func facets(items: Array, state: Dictionary) -> Dictionary:
+	index(items)
+	var run := str(state.get("run", ""))
+	var every_box := bool(state.get("boxes_all", true))
+	var allowed: Array = state.get("boxes_on", [])
+	var runs := {}
+	var batch := {}
+	var model := {}
+	var who := {}
 	for item in items:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
-		var run := _text(item.get("run_id", ""))
-		if run != "":
-			seen[run] = true
-	var vals: Array = seen.keys()
-	vals.sort_custom(func(a, b): return str(a) > str(b))
-	return vals
+		runs[item["__run"]] = true
+		if run != "" and item["__run"] != run:
+			continue
+		if not every_box and not allowed.has(item["__box"]):
+			continue
+		batch[item["__batch"]] = true
+		model[item["__model"]] = true
+		who[item["__char"]] = true
+	var run_list := _names(runs)
+	run_list.reverse()
+	var by_name := func(a, b): return str(a).naturalnocasecmp_to(str(b)) < 0
+	var out := {"run": run_list, "batch": _names(batch), "model": _names(model), "character": _names(who)}
+	for key in ["batch", "model", "character"]:
+		(out[key] as Array).sort_custom(by_name)
+	return out
 
 
-static func _passes_scope(item: Dictionary, state: Dictionary) -> bool:
-	if not _passes_run_box(item, state):
-		return false
-	var pre := _is_pre_face(item)
-	var face := str(state.get("face", "post"))
-	if face == "pre" and not pre:
-		return false
-	if face != "pre" and face != "all" and pre:
-		return false
-	var want_video := bool(state.get("show_videos", false)) or str(state.get("mtype", "")) == "video"
-	if is_video(item) and not want_video:
-		return false
-	return true
-
-
-static func _passes_run_box(item: Dictionary, state: Dictionary) -> bool:
-	var run := str(state.get("run", ""))
-	if run != "" and _text(item.get("run_id", "")) != run:
-		return false
-	if bool(state.get("boxes_all", true)):
-		return true
-	var allowed: Array = state.get("boxes_on", [])
-	var iid := _text(item.get("instance", item.get("box", "")))
-	if iid == "":
-		iid = "__default__"
-	return allowed.has(iid)
+static func _names(seen: Dictionary) -> Array:
+	seen.erase("")
+	var out: Array = seen.keys()
+	out.sort()
+	return out
 
 
 static func _narrow(pool: Array, state: Dictionary) -> Array:
 	var query := parse_query(str(state.get("q", "")).to_lower())
 	var want: Array = query.want
 	var blocked: Array = query.not
-	var out: Array = []
-	for item in pool:
-		var meta := _meta(item)
-		var kind := str(state.get("mtype", ""))
-		if kind == "video" and not is_video(item):
-			continue
-		if kind == "still" and is_video(item):
-			continue
-		if str(state.get("batch", "")) != "" and _text(meta.get("batch_name", "")) != str(state.get("batch", "")):
-			continue
-		if str(state.get("model", "")) != "" and _text(meta.get("checkpoint", "")) != str(state.get("model", "")):
-			continue
-		if str(state.get("character", "")) != "" and _text(meta.get("character_name", "")) != str(state.get("character", "")):
-			continue
-		var category := str(state.get("category", "")).to_upper()
-		if category != "" and _text(meta.get("category", "")).to_upper() != category:
-			continue
-		var start := str(state.get("from", ""))
-		var finish := str(state.get("to", ""))
-		if start != "" or finish != "":
-			var day := item_date(item)
-			if day == "" or (start != "" and day < start) or (finish != "" and day > finish):
+	var kind := str(state.get("mtype", ""))
+	var batch := str(state.get("batch", ""))
+	var model := str(state.get("model", ""))
+	var who := str(state.get("character", ""))
+	var category := str(state.get("category", "")).to_upper()
+	var start := str(state.get("from", ""))
+	var finish := str(state.get("to", ""))
+	var words := want.size() + blocked.size() > 0
+	var out: Array = pool
+	if words or (kind + batch + model + who + category + start + finish) != "":
+		out = []
+		for item in pool:
+			if kind != "" and (kind == "video" or kind == "still") and item["__video"] != (kind == "video"):
 				continue
-		if want.size() or blocked.size():
-			var hay := haystack(item)
-			var ok := true
-			for term in want:
-				if hay.find(str(term)) < 0:
-					ok = false
-					break
-			if ok:
-				for term in blocked:
-					if hay.find(str(term)) >= 0:
-						ok = false
-						break
-			if not ok:
+			if batch != "" and item["__batch"] != batch:
 				continue
-		out.append(item)
-	var sort_by := str(state.get("sort", "new"))
+			if model != "" and item["__model"] != model:
+				continue
+			if who != "" and item["__char"] != who:
+				continue
+			if category != "" and item["__cat"] != category:
+				continue
+			if start != "" or finish != "":
+				var day: String = item["__date"]
+				if day == "" or (start != "" and day < start) or (finish != "" and day > finish):
+					continue
+			if words and not _has_words(item["__hay"], want, blocked):
+				continue
+			out.append(item)
+	return _sorted(out, str(state.get("sort", "new")))
+
+
+static func _has_words(hay: String, want: Array, blocked: Array) -> bool:
+	for term in want:
+		if hay.find(str(term)) < 0:
+			return false
+	for term in blocked:
+		if hay.find(str(term)) >= 0:
+			return false
+	return true
+
+
+## Sorted with one ready-made word per picture ("stamp + place") and the built-in
+## sort. A sort that calls back for every pair took 8 seconds for 26,000 pictures.
+static func _sorted(rows: Array, sort_by: String) -> Array:
 	if sort_by == "name":
-		out.sort_custom(func(a, b):
-			var left := str(a.get("display_name", a.get("filename", "")))
-			var right := str(b.get("display_name", b.get("filename", "")))
-			return left.naturalnocasecmp_to(right) < 0
-		)
-	else:
-		var newest := sort_by != "old"
-		out.sort_custom(func(a, b):
-			var left := item_stamp(a)
-			var right := item_stamp(b)
-			return left > right if newest else left < right
-		)
+		var named: Array = []
+		for item in rows:
+			named.append([str(item.get("display_name", item.get("filename", ""))), item])
+		named.sort_custom(func(a, b): return a[0].naturalnocasecmp_to(b[0]) < 0)
+		return named.map(func(pair): return pair[1])
+	var newest := sort_by != "old"
+	var n := rows.size()
+	var words := PackedStringArray()
+	words.resize(n)
+	for i in n:
+		# Equal times keep the order they came in, in both directions.
+		words[i] = "%s|%08d" % [rows[i]["__stamp"], (n - i) if newest else i]
+	words.sort()
+	if newest:
+		words.reverse()
+	var out: Array = []
+	out.resize(n)
+	for i in n:
+		var word := words[i]
+		var at := int(word.substr(word.length() - 8))
+		out[i] = rows[(n - at) if newest else at]
 	return out
+
+
+## Where a new picture belongs in a list that is already sorted by time.
+static func place_for(rows: Array, item: Dictionary, sort_by: String) -> int:
+	var stamp: String = item["__stamp"]
+	var low := 0
+	var high := rows.size()
+	while low < high:
+		var mid := (low + high) >> 1
+		var other: String = rows[mid]["__stamp"]
+		if (other < stamp) if sort_by == "old" else (other > stamp):
+			low = mid + 1
+		else:
+			high = mid
+	return low
 
 
 static func parse_query(q: String) -> Dictionary:
@@ -326,9 +410,8 @@ static func parse_query(q: String) -> Dictionary:
 
 
 static func haystack(item: Dictionary) -> String:
-	var cached := _text(item.get("__hay", ""))
-	if cached != "":
-		return cached
+	if item.has("__hay"):
+		return item["__hay"]
 	var meta := _meta(item)
 	var parts: PackedStringArray = PackedStringArray()
 	for value in [
@@ -357,6 +440,8 @@ static func haystack(item: Dictionary) -> String:
 
 
 static func item_date(item: Dictionary) -> String:
+	if item.has("__date"):
+		return item["__date"]
 	var iso := _text(_meta(item).get("created_at", ""))
 	if _re("^\\d{4}-\\d{2}-\\d{2}").search(iso):
 		return iso.substr(0, 10)
@@ -371,14 +456,17 @@ static func item_date(item: Dictionary) -> String:
 
 
 static func item_stamp(item: Dictionary) -> String:
+	if item.has("__stamp"):
+		return item["__stamp"]
 	var rel := _raw_path(item).replace("\\", "/")
 	var edited := _re("__edit_(\\d{6})(?:\\.|$)").search(rel)
 	var day := _re("(?:^|/)(\\d{4})-(\\d{2})-(\\d{2})(?:/|$)").search(rel)
 	if edited and day:
 		return day.get_string(1) + day.get_string(2) + day.get_string(3) + edited.get_string(1)
-	var run := _re("run_(\\d{8})_(\\d{6})").search(rel)
+	# The number is when the job started: the order of the line, also when a fast box is done first.
+	var run := _re("run_(\\d{8})_(\\d{6})(?:_(\\d{3}))?").search(rel)
 	if run:
-		return run.get_string(1) + run.get_string(2)
+		return run.get_string(1) + run.get_string(2) + run.get_string(3)
 	var iso := _text(_meta(item).get("created_at", ""))
 	if iso != "":
 		var digits := ""
@@ -408,6 +496,8 @@ static func _dedupe_clips(list: Array) -> Array:
 
 
 static func _clip_key(item: Dictionary) -> String:
+	if item.has("__clip"):
+		return item["__clip"]
 	var name := _file_name(item).to_lower()
 	var match := _re("^(.*?)(?:_anim|_\\d{5}_)\\.(mp4|webm|mkv|mov|webp)$").search(name)
 	if match == null:

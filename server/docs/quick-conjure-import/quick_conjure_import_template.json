@@ -14,7 +14,8 @@
     "face_redraw": false,
     "face_strength": 0.45,
     "face_prompt": "",
-    "face_model": ""
+    "face_model": "",
+    "civitai": "sfw"
   },
   "jobs": [
     {
@@ -32,7 +33,8 @@
       "prompt": "THIRD PROMPT: no LoRA at all, saved in another character folder, different size",
       "loras": [],
       "character": "OtherFolder",
-      "size": "832x1216"
+      "size": "832x1216",
+      "civitai": "nsfw"
     },
     {
       "prompt": "FOURTH PROMPT: a different model, with face repaint",

@@ -54,6 +54,7 @@ uses whatever is set on the Forge page, so leave out anything the user did not t
 | `face_strength` | How hard the repaint pushes. | 0.05 to 1. |
 | `face_prompt` | Prompt for the face repaint. | Text. |
 | `face_model` | Different model for the face repaint. | Exact file name. |
+| `civitai` | How this job is paid when the CivitAI box makes it. | `"sfw"` = blue and green Buzz. CivitAI hides a picture that it rates as adult. `"nsfw"` = yellow Buzz, nothing is hidden. Write it only when the user says SFW, NSFW, blue or yellow Buzz (for some prompts or for all). Left out: the SFW / NSFW switch on the Forge's Queue page. The other boxes ignore it, and it never goes into the prompt. |
 
 ## How to convert (do these in order)
 
@@ -78,6 +79,7 @@ Otherwise check by hand:
 - Every job has a non-empty `prompt`.
 - The number of jobs equals the prompt count from step 1.
 - `count` is 1 to 32; `weight`, `cfg`, `steps`, `seed`, `width`, `height` are numbers.
+- `civitai` is `"sfw"` or `"nsfw"`, or it is not there.
 - Every checkpoint and LoRA name is in the list file (when you have it).
 - No two jobs have the same `prompt` unless the user asked for repeats.
 

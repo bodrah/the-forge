@@ -3074,7 +3074,7 @@ async function renderInstanceBars(force) {
   bars.forEach((bar) => {
     const tab = bar.dataset.instTab;
     const feat = bar.dataset.instFeature;
-    const usable = all.filter((i) => i.enabled && i.features.includes(feat));
+    const usable = all.filter((i) => i.enabled && i.features.includes(feat));   // CivitAI only has "images"
 
     let want = _instTabState[tab];
     if (!want) { try { want = localStorage.getItem(_instTabKey(tab)); } catch (_) {} }
@@ -3401,6 +3401,18 @@ let _instFeatures = {};
 let _instRows = [];
 
 function instCardHtml(inst, i) {
+  if (inst.paid) {
+    return `
+    <div class="instance-card" data-i="${i}">
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <span class="instance-dot" data-dot="${escapeHtml(inst.id)}"></span>
+        <label>Name <input data-i="${i}" data-f="name" value="${escapeHtml(inst.name)}" style="width:11rem" /></label>
+        <label>Jobs at once <input type="number" min="1" max="20" data-box-slots="${escapeHtml(inst.id)}"
+               value="${(inst.state && inst.state.slots) || 4}" style="width:5.5rem" /></label>
+        <button type="button" data-remove="${i}" class="danger">✖</button>
+      </div>
+    </div>`;
+  }
   const feats = Object.entries(_instFeatures)
     .map(([k, tabs]) => `
       <label class="chk" title="Tabs: ${escapeHtml(tabs)}">
@@ -6208,19 +6220,19 @@ function _galItemStamp(it) {
     }
     return day[1] + day[2] + day[3] + ed[1];
   }
-  const run = rel.match(/run_(\d{8})_(\d{6})/);
+  const run = rel.match(/run_(\d{8})_(\d{6})(?:_(\d{3}))?/);
   if (run) {
-    // The number in the name is when the BATCH was queued, not when this picture was drawn. A job queued at 14:40
-    // that renders at 16:48 used to sort below a job queued at 15:26 that rendered earlier, and every picture of one
-    // batch tied. The file's own time says when it was drawn, so use it when it is later than the queue time and
-    // not absurdly later (a copied or moved old file must not jump to the top).
-    const base = run[1] + run[2];
+    // The number in the name is when the job STARTED, and jobs start in the order of the line. So this keeps the
+    // pictures in line order, also when a fast box is done long before a slow one. Only a name that is more than an
+    // hour older than its picture is an old batch name (made when the batch was queued): there the file's own time
+    // counts, unless it is absurdly later (a copied or moved old file must not jump to the top).
+    const base = run[1] + run[2] + (run[3] || "");
     const ms = Number(it.v) / 1e6;   // v = file time in nanoseconds
     if (ms > 1e12) {
       const q = new Date(+run[1].slice(0, 4), +run[1].slice(4, 6) - 1, +run[1].slice(6, 8),
                          +run[2].slice(0, 2), +run[2].slice(2, 4), +run[2].slice(4, 6)).getTime();
       const diff = ms - q;
-      if (diff > 60000 && diff < 3 * 86400000) {
+      if (diff > 3600000 && diff < 3 * 86400000) {
         const c = new Date(ms), z = (n) => String(n).padStart(2, "0");
         return "" + c.getFullYear() + z(c.getMonth() + 1) + z(c.getDate()) + z(c.getHours()) + z(c.getMinutes()) + z(c.getSeconds());
       }
@@ -9740,7 +9752,14 @@ const QG_ALIASES = {
   face_prompt: ["face_prompt", "face_detail_prompt"],
   face_model: ["face_model", "face_checkpoint"],
   box: ["box", "machine", "render_box", "gpu_box"],
+  civitai: ["civitai", "civitai_mode", "civitai_rating", "buzz"],
 };
+/** "nsfw" = yellow Buzz, "sfw" = blue and green Buzz, undefined = the switch on the Queue page. */
+function qgCivitaiMode(v) {
+  const s = String(v).trim().toLowerCase();
+  if (["nsfw", "yellow", "mature"].includes(s)) return "nsfw";
+  return ["sfw", "blue", "green"].includes(s) ? "sfw" : undefined;
+}
 function qgCanonField(k) {
   const key = String(k || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   for (const [canon, names] of Object.entries(QG_ALIASES)) if (names.includes(key)) return canon;
@@ -9815,6 +9834,7 @@ function qgNormalize(raw) {
   if (o.face_model !== undefined) out.face_model = str(o.face_model);
   if (o.box !== undefined) out.box = str(o.box);
   if (o.loras !== undefined) out.loras = qgParseLoras(o.loras);
+  if (o.civitai !== undefined) out.civitai = qgCivitaiMode(o.civitai);
   Object.keys(out).forEach((k) => { if (out[k] === undefined) delete out[k]; });
   return out;
 }
@@ -10166,6 +10186,7 @@ if ($("#btnQgImportGo")) {
         count: it.count || per,
         lora_names: (it.loras !== undefined ? it.loras : _qgLoras).map((l) => `${l.name}::${l.weight}`),
         seed: it.seed != null ? it.seed : ((seedRaw === "" || seedRaw === "-1") ? null : parseInt(seedRaw, 10)),
+        civitai: it.civitai || null,
       };
       if (st) st.textContent = `${rush ? "Rushing" : "Queueing"} ${n + 1} / ${items.length}…`;
       try {
@@ -10702,6 +10723,71 @@ function _wireQueueReorder(rows) {
     _qMove({ job_id: dragId, before_id: before });
   });
 }
+
+/* ── Which boxes work ──────────────────────────────────────────────────
+ * One tick per render box. CivitAI also has SFW / NSFW (which Buzz pays) and
+ * shows the Buzz that is left. A box that switched itself off says why. */
+let _qBuzz = null;
+let _qBuzzAt = 0;
+
+const _qTabOpen = () => { const t = $("#tab-queue"); return !!(t && t.classList.contains("active")); };
+
+async function _qLoadBuzz(force) {
+  if (!force && Date.now() - _qBuzzAt < 60000) return;
+  _qBuzzAt = Date.now();
+  try { _qBuzz = await api("/api/civitai/buzz"); } catch (_) { _qBuzz = null; }
+  _qPaintBoxes();
+}
+
+function _qPaintBoxes() {
+  const el = $("#queueBoxes");
+  if (!el) return;
+  const boxes = (_vqData && _vqData.boxes) || [];
+  el.hidden = !boxes.length;
+  if (!boxes.length) return;
+  const html = boxes.map((b) => {
+    const id = escapeHtml(b.id);
+    const pay = !b.paid ? "" : `
+      <select data-box-mode="${id}" aria-label="SFW or NSFW">
+        <option value="sfw"${b.mode === "sfw" ? " selected" : ""}>SFW</option>
+        <option value="nsfw"${b.mode === "nsfw" ? " selected" : ""}>NSFW</option>
+      </select>
+      <select data-box-slots="${id}" aria-label="Jobs at once">${Array.from({ length: 20 }, (_, i) =>
+        `<option value="${i + 1}"${b.slots === i + 1 ? " selected" : ""}>${i + 1} at once</option>`).join("")}</select>` + (!_qBuzz ? "" : ["blue", "green", "yellow"].map((c) =>
+        `<span class="q-buzz ${c}">⚡ ${Number(_qBuzz[c] || 0).toLocaleString()}</span>`).join(""));
+    return `<div class="q-box${b.on ? " on" : ""}">
+      <label><input type="checkbox" data-box-on="${id}"${b.on ? " checked" : ""} /> ${escapeHtml(b.name)}</label>${pay}
+      ${b.why ? `<span class="why">${escapeHtml(b.why)}</span>` : ""}</div>`;
+  }).join("") + (boxes.length > 1 ? `<button type="button" id="btnQueueRebalance">⚖ Rebalance</button>` : "");
+  if (el.__html === html || (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT")) return;
+  el.__html = html;
+  el.innerHTML = html;
+  wireRebalance("#btnQueueRebalance");
+  if (boxes.some((b) => b.paid)) _qLoadBuzz();
+}
+
+document.addEventListener("change", async (ev) => {
+  const t = ev.target;
+  const d = (t && t.dataset) || {};
+  const id = d.boxOn || d.boxMode || d.boxSlots;
+  if (!id) return;
+  const body = d.boxOn ? { on: t.checked } : d.boxMode ? { mode: t.value } : { slots: Number(t.value) || 1 };
+  t.blur();
+  try {
+    const r = await api(`/api/instances/${encodeURIComponent(id)}/set`, { method: "POST", body: JSON.stringify(body) });
+    const row = ((_vqData && _vqData.boxes) || []).find((b) => b.id === id);
+    if (row) Object.assign(row, r.box);
+    if (_instAll) _instAllAt = 0;
+    _matchedCache = null;
+    if (d.boxSlots) skToast("Saved", "ok");
+  } catch (e) {
+    skToast("Not saved: " + e.message, "err");
+  }
+  const el = $("#queueBoxes");
+  if (el) el.__html = null;
+  _qPaintBoxes();
+  vqInvalidate();
+});
 
 /** "All | box 1 | box 2" chips above the queue rows, each with its waiting count. */
 function _qPaintBoxChips(live) {
@@ -11974,6 +12060,7 @@ async function _pollLtxProgressOnce() {
     renderVidQueue();
     renderHeldBar();
     renderQueueControl();
+    try { _qPaintBoxes(); if (_qTabOpen() && (q.boxes || []).some((b) => b.paid && b.on)) _qLoadBuzz(); } catch (_) {}
     renderQueueTab();
     try { renderJailTab(); } catch (_) {}
     try { qgPaintBoxViews(); qgApplyBoxToCkptList(); } catch (_) {}
@@ -15060,11 +15147,11 @@ async function qgApplyBalanced() {
         ? `${shortModel(local)} ⇄ ${shortModel(names.find((n) => n !== local) || "")}${tag}`
         : `${local}${tag}`;
       return `<option value="${local.replace(/"/g, "&quot;")}">${escapeHtml(label)}</option>`;
-    }).join("") || `<option value="">— nothing exists on every box —</option>`;
+    }).join("") || `<option value="">— no model is on two boxes —</option>`;
     if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
     const hint = $("#qgCkptHint");
     if (hint) hint.textContent =
-      `${entries.length} model(s) available on every box — each box is sent its own file name`;
+      `${entries.length} model(s) the boxes share`;
     qgRenderPairCard();
     // The LoRA picker too — skipping loadQuickGen() in balance mode left it
     // BLANK, which read as "0 matching loras". There are plenty; list them.

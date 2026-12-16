@@ -57,6 +57,17 @@ var _viewer_index := -1
 var _loading := false
 var _list_sig := 0
 var _auto_n := 0
+var _keys: Dictionary = {}       # every picture in _all, by its key
+var _rev := 0                    # goes up when _all changes
+var _facets_for := ""            # what the drop-down lists were filled for
+var _filter_token := 0
+var _again := false              # somebody asked for the list while it was loading
+var _full_at := 0                # when the whole list was last read (msec)
+var _missed := false             # a picture was saved, but nobody said which one
+var _late: Array = []            # pictures that finished while a list was being read
+var _dirty: Dictionary = {}      # folders with new pictures
+var _merging := false
+var _merge_timer: Timer
 var _saving := false
 var _cache_timer: Timer
 var _caching := false
@@ -72,6 +83,7 @@ var _save_dir := ""
 
 
 func _ready() -> void:
+	Filter.warm()
 	_save_dialog = FileDialog.new()
 	_save_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	_save_dialog.access = FileDialog.ACCESS_FILESYSTEM
@@ -197,7 +209,7 @@ func _ready() -> void:
 	_search_timer.one_shot = true
 	_search_timer.timeout.connect(func():
 		_save_filters()
-		_apply_filter(false)
+		_filter_soon(false)
 	)
 	add_child(_search_timer)
 	_refresh_timer = Timer.new()
@@ -208,6 +220,10 @@ func _ready() -> void:
 	_cache_timer.one_shot = true
 	_cache_timer.timeout.connect(_cache_batch)
 	add_child(_cache_timer)
+	_merge_timer = Timer.new()
+	_merge_timer.one_shot = true
+	_merge_timer.timeout.connect(refresh_new)
+	add_child(_merge_timer)
 	_load_filters()
 	count_label = Label.new()
 	count_label.text = "Not loaded"
@@ -391,12 +407,52 @@ func _auto_refresh() -> void:
 	if desk and desk.has_method("current_tab") and desk.current_tab() != "gallery":
 		stop_auto_refresh()
 		return
-	# With push on, a saved picture is announced: this is only a backup then,
-	# every 4th beat (2 minutes).
-	_auto_n += 1
-	if desk and desk.has_method("push_live") and desk.push_live() and _auto_n % 4 != 0:
-		return
+	if big_list():
+		if _age() < (MISSED_MS if _missed else FULL_MS):
+			refresh_new()
+			return
+	else:
+		# With push on, a saved picture is announced: this is only a backup then,
+		# every 4th beat (2 minutes).
+		_auto_n += 1
+		if desk and desk.has_method("push_live") and desk.push_live() and _auto_n % 4 != 0:
+			return
 	reload()
+
+
+## A long list (26,000 pictures = 60 MB) is read whole only now and then. New
+## pictures come from the progress boards, their details from their own folder.
+const BIG_LIST := 3000
+const FULL_MS := 600000
+const MISSED_MS := 120000
+const MERGE_WAIT := 10.0
+const MERGE_MAX := 8             # folders read in one go
+const MERGE_ALL := 40            # more than this: the whole list is cheaper
+
+
+func big_list() -> bool:
+	return loaded and _all.size() >= BIG_LIST
+
+
+func _age() -> int:
+	return Time.get_ticks_msec() - _full_at
+
+
+## A picture was saved, but no board names it (made by another page or person).
+func missed_one() -> void:
+	_missed = true
+	if loaded and _age() >= MISSED_MS:
+		reload()
+
+
+## The page was opened again: show what happened meanwhile.
+func catch_up() -> void:
+	if not loaded or _loading:
+		return
+	if not big_list() or _missed or _age() >= FULL_MS or _dirty.size() > MERGE_ALL:
+		reload()
+	else:
+		refresh_new()
 
 
 func ensure_loaded() -> void:
@@ -414,81 +470,192 @@ var _list_source := ""       # the source the list on screen belongs to
 
 func reload() -> void:
 	if _loading:
+		_again = true
 		return
 	_loading = true
+	await _reload()
+	_loading = false
+	if not is_inside_tree():
+		return
+	_show_busy("")
+	if _again:
+		_again = false
+		reload()
+
+
+## Everything slow (unpack, sort, filter, save) happens in a worker. The window
+## only swaps the finished list in, so it never stands still.
+func _reload() -> void:
 	var source := _chosen(_source, "all").uri_encode()
 	var url := "/api/gallery?source=%s" % source
+	var file := ForgeApi.saved_file(url)
 	# First look: the saved list shows at once, the fresh one replaces it later.
 	if not loaded:
-		var saved := ForgeApi.saved_text(url)
-		if saved != "":
-			var decoded: Array = await ForgeApi._decode(saved.to_utf8_buffer())
-			if not is_inside_tree():
-				_loading = false
-				return
-			if typeof(decoded[1]) == TYPE_DICTIONARY:
-				await _take_list(decoded[1], saved, source)
-				if not is_inside_tree():
-					_loading = false
-					return
+		_show_busy("Loading the gallery…")
+		var state := _state()
+		var saved: Dictionary = await ForgeApi.in_worker(func():
+			return _build(FileAccess.get_file_as_bytes(file), "", state, 0))
+		if not is_inside_tree():
+			return
+		if int(saved.n) > 0:
+			_take(saved, source)
+			_show_busy("")
 	# The 30 s auto refresh stays quiet; only the first load shows the bar.
 	if not loaded:
 		_show_busy("Loading the gallery…")
-	await get_tree().process_frame
+	_late.clear()
+	var res: Dictionary = await ForgeApi.request("GET", url, null, true, 180.0, false, false, 131072)
 	if not is_inside_tree():
-		_loading = false
-		_show_busy("")
-		return
-	var res: Dictionary = await ForgeApi.request("GET", url, null, false, 180.0, false, false)
-	if not is_inside_tree():
-		_loading = false
-		_show_busy("")
 		return
 	if not res.ok:
-		_loading = false
-		_show_busy("")
 		status.add_theme_color_override("font_color", Art.DANGER)
 		if loaded and _list_source == source:
 			status.text = NOTE_OFFLINE      # keep the pictures on screen
 		else:
+			_show_busy("")
 			count_label.text = "Gallery did not load"
 			status.text = res.error
 		return
-	var got = res.json.get("items", [])
-	var got_n: int = (got as Array).size() if typeof(got) == TYPE_ARRAY else 0
-	if got_n == 0 and not _all.is_empty() and _list_source == source:
+	var body: PackedByteArray = res.bytes
+	res.clear()
+	var known := _list_sig if loaded and _list_source == source and not _relayout and not _drive_out else 0
+	var want := _state()
+	var got: Dictionary = await ForgeApi.in_worker(func(): return _build(body, file, want, known))
+	if not is_inside_tree():
+		return
+	if not got.same and int(got.n) == 0 and not _all.is_empty() and _list_source == source:
 		# The Forge answered but lists no pictures at all: its picture drive (D:)
 		# is gone. Keep the saved pictures; the 30 s refresh brings the real list
 		# back when the drive returns. The empty answer is never saved.
 		_drive_out = true
-		_loading = false
-		_show_busy("")
+		_full_at = 0
 		status.add_theme_color_override("font_color", Art.DANGER)
 		status.text = NOTE_DRIVE
 		return
-	if res.get("offline", false):
-		status.add_theme_color_override("font_color", Art.DANGER)
-		status.text = NOTE_OFFLINE
-	else:
-		if _drive_out:
-			_drive_out = false
-			_relayout = true        # pictures that failed while it was gone load now
-			_cache_skip.clear()
-		if status.text == NOTE_OFFLINE or status.text == NOTE_DRIVE:
-			status.text = ""
-			status.remove_theme_color_override("font_color")
-		if got_n > 0:
-			ForgeApi.save_text(url, str(res.get("text", "")))
+	_full_at = Time.get_ticks_msec()
+	_missed = false
+	_dirty.clear()
+	for row in _late:
+		_dirty[str(row.get("run_id", ""))] = true
+	if _drive_out:
+		_drive_out = false
+		_cache_skip.clear()             # pictures that failed while it was gone load now
+	if status.text == NOTE_OFFLINE or status.text == NOTE_DRIVE:
+		status.text = ""
+		status.remove_theme_color_override("font_color")
 	# Same answer as last time: nothing new, so leave the grid exactly as it is.
-	var sig := str(res.get("text", "")).hash()
-	if loaded and sig == _list_sig and _list_source == source and not _relayout:
-		_loading = false
-		_show_busy("")
+	if got.same:
+		_late.clear()
 		return
 	_relayout = false
-	await _take_list(res.json, str(res.get("text", "")), source)
-	_loading = false
-	_show_busy("")
+	_take(got, source)
+
+
+## A gallery answer -> everything the page shows. Runs in a worker.
+static func _build(body: PackedByteArray, file: String, state: Dictionary, known: int) -> Dictionary:
+	if body.is_empty():
+		return {"same": false, "n": 0}
+	var sig := hash(body)
+	if known != 0 and sig == known:
+		return {"same": true, "n": 0}
+	var json := JSON.new()
+	var data = json.data if json.parse(body.get_string_from_utf8()) == OK else null
+	var items = data.get("items", []) if typeof(data) == TYPE_DICTIONARY else []
+	if typeof(items) != TYPE_ARRAY or (items as Array).is_empty():
+		return {"same": false, "n": 0, "sig": sig, "all": [], "boxes": [], "keys": {}, "facets": Filter.facets([], state), "shown": [], "total": 0, "state": _state_sig(state)}
+	if file != "":
+		# Written beside the old copy first: a half copy can never take its place.
+		var f := FileAccess.open(file + ".part", FileAccess.WRITE)
+		if f and f.store_buffer(body):
+			f.close()
+			DirAccess.rename_absolute(file + ".part", file)
+	var out := _arrange(items, state)
+	out["sig"] = sig
+	var boxes = data.get("boxes", [])
+	out["boxes"] = boxes if typeof(boxes) == TYPE_ARRAY else []
+	return out
+
+
+## Runs in a worker: the list, its keys, the drop-down lists and the filtered rows.
+static func _arrange(items: Array, state: Dictionary) -> Dictionary:
+	Filter.index(items)
+	var keys := {}
+	for item in items:
+		if typeof(item) == TYPE_DICTIONARY:
+			keys[Thumbs._key(item)] = true
+	var got: Dictionary = Filter.prepare(items, state.get("webp", []), state)
+	return {"same": false, "n": items.size(), "all": items, "keys": keys, "facets": Filter.facets(items, state),
+		"shown": got.shown, "total": got.total, "state": _state_sig(state)}
+
+
+## The same number = the same filters. With "All" boxes the ticks do not matter.
+static func _state_sig(state: Dictionary) -> int:
+	var plain := state.duplicate()
+	if bool(plain.get("boxes_all", true)):
+		plain.erase("boxes_on")
+	return plain.hash()
+
+
+## New pictures were named: read only the folders they are in, for their details.
+func refresh_new() -> void:
+	if not loaded or _loading or _merging or _dirty.is_empty():
+		return
+	var source := _chosen(_source, "all")
+	if _dirty.size() > MERGE_ALL or _dirty.has("") or (source != "all" and source != "generated"):
+		_dirty.clear()
+		_missed = true
+		if _age() >= MISSED_MS:
+			reload()
+		return
+	_merging = true
+	var folders := _dirty.keys().slice(0, MERGE_MAX)
+	for folder in folders:
+		_dirty.erase(folder)
+	var rows: Array = []
+	_late.clear()
+	for folder in folders:
+		var url := "/api/gallery?source=%s&run_id=%s" % [source, str(folder).uri_encode()]
+		var res: Dictionary = await ForgeApi.request("GET", url, null, true, 60.0, false, false)
+		if not is_inside_tree():
+			return
+		if res.ok:
+			rows.append(res.bytes)
+	if _loading or rows.is_empty() or source != _list_source:
+		_merging = false
+		return
+	var base := _all.duplicate()
+	var state := _state()
+	var rev := _rev
+	var got: Dictionary = await ForgeApi.in_worker(func(): return _merge(base, rows, folders, state))
+	_merging = false
+	if not is_inside_tree() or _loading or source != _list_source:
+		return
+	got["sig"] = _list_sig
+	got["boxes"] = _boxes
+	if rev != _rev:
+		return                              # the whole list was read meanwhile
+	_take(got, source)
+	if not _dirty.is_empty() and _merge_timer.is_stopped():
+		_merge_timer.start(MERGE_WAIT)
+
+
+## Runs in a worker: put the rows of some folders into a copy of the list.
+static func _merge(base: Array, bodies: Array, folders: Array, state: Dictionary) -> Dictionary:
+	var fresh := {}
+	for body in bodies:
+		var json := JSON.new()
+		if json.parse(body.get_string_from_utf8()) != OK or typeof(json.data) != TYPE_DICTIONARY:
+			continue
+		for item in json.data.get("items", []):
+			if typeof(item) == TYPE_DICTIONARY and folders.has(str(item.get("run_id", ""))):
+				fresh[Thumbs._key(item)] = item
+	for i in base.size():
+		if typeof(base[i]) == TYPE_DICTIONARY:
+			var key := Thumbs._key(base[i])
+			if fresh.has(key):
+				base[i] = fresh[key]
+				fresh.erase(key)
+	return _arrange(fresh.values() + base, state)
 
 
 ## The link came back: read the list again and lay the grid out again, so
@@ -500,28 +667,36 @@ func on_link_back() -> void:
 		reload()
 
 
-## Put one gallery answer on screen. `_loading` stays as the caller set it.
-func _take_list(data: Dictionary, text: String, source: String) -> void:
-	_list_sig = text.hash()
+## Put a finished list on screen (made by _build or _merge).
+func _take(got: Dictionary, source: String) -> void:
+	var old_all := _all
+	var old_shown := _shown
+	_list_sig = int(got.sig)
 	_list_source = source
-	var items = data.get("items", [])
-	var total := 0
-	if typeof(items) == TYPE_ARRAY:
-		total = items.size()
-	_show_busy("Laying out %d pictures…" % total)
-	await get_tree().process_frame
-	if not is_inside_tree():
-		return
-	_all = items if typeof(items) == TYPE_ARRAY else []
-	var boxes = data.get("boxes", [])
-	_boxes = boxes if typeof(boxes) == TYPE_ARRAY else []
+	_boxes = got.boxes
 	_rebuild_boxes()
+	_all = got.all
+	_keys = got.keys
+	_rev += 1
 	loaded = true
-	_apply_filter(true)
-	_show_busy("")
+	if int(got.state) == _state_sig(_state()):
+		_paint_facets(got.facets)
+		_show_rows(got.shown, int(got.total), true)
+	else:
+		_apply_filter(true)             # a filter changed while the list was read
+	for row in _late:
+		_add_row(row)
+	if not _late.is_empty():
+		_late.clear()
+		grid.refresh_paint()
+		_paint_count()
 	_kick_prefetch()
 	if _videos.button_pressed:
 		_fetch_webp()
+	# Letting go of 26,000 rows takes half a second: not here.
+	ForgeApi.in_worker(func():
+		old_shown.clear()
+		old_all.clear())
 
 
 func _wants_prefetch(item) -> bool:
@@ -658,19 +833,49 @@ func _show_busy(text: String) -> void:
 
 
 func _apply_filter(keep_scroll: bool) -> void:
+	_filter_token += 1
 	_rebuild_facets()
+	var got: Dictionary = Filter.prepare(_all, _webp if _videos.button_pressed else [], _state())
+	_show_rows(got.shown, int(got.total), keep_scroll)
+
+
+## A filter was changed by hand. A long list is filtered in a worker, so typing
+## in the search box stays smooth; only the newest answer is used.
+func _filter_soon(keep_scroll: bool) -> void:
+	if not big_list():
+		_apply_filter(keep_scroll)
+		return
+	_filter_token += 1
+	var token := _filter_token
+	var rows := _all.duplicate()
+	var state := _state()
+	var rev := _rev
+	var got: Dictionary = await ForgeApi.in_worker(func():
+		var out: Dictionary = Filter.prepare(rows, state.webp, state)
+		out["facets"] = Filter.facets(rows, state)
+		return out)
+	if not is_inside_tree() or token != _filter_token:
+		return
+	if rev != _rev or _all.size() != rows.size():
+		_filter_soon(keep_scroll)           # pictures came in meanwhile
+		return
+	_paint_facets(got.facets)
+	_show_rows(got.shown, int(got.total), keep_scroll)
+
+
+func _show_rows(rows: Array, total: int, keep_scroll: bool) -> void:
 	var open_key := ""
 	if viewer.visible and _viewer_index >= 0 and _viewer_index < _shown.size():
 		open_key = Thumbs._key(_shown[_viewer_index])
-	var got: Dictionary = Filter.prepare(_all, _webp if _videos.button_pressed else [], _state())
-	_shown = got.shown
-	_pool_total = int(got.total)
-	var live := {}
-	for item in _shown:
-		var key := Thumbs._key(item)
-		if _selected.has(key):
-			live[key] = true
-	_selected = live
+	_shown = rows
+	_pool_total = total
+	if not _selected.is_empty():
+		var live := {}
+		for item in _shown:
+			var key := Thumbs._key(item)
+			if _selected.has(key):
+				live[key] = true
+		_selected = live
 	grid.selected = _selected
 	grid.set_items(_shown, keep_scroll)
 	_paint_count()
@@ -678,15 +883,18 @@ func _apply_filter(keep_scroll: bool) -> void:
 		if open_key == "":
 			_close_viewer()
 		else:
-			var found := -1
-			for i in _shown.size():
-				if Thumbs._key(_shown[i]) == open_key:
-					found = i
-					break
+			var found := _find(_shown, open_key)
 			if found < 0:
 				_close_viewer()
 			else:
 				_viewer_index = found
+
+
+static func _find(rows: Array, key: String) -> int:
+	for i in rows.size():
+		if typeof(rows[i]) == TYPE_DICTIONARY and Thumbs._key(rows[i]) == key:
+			return i
+	return -1
 
 
 func _on_pressed(item: Dictionary, index: int, shift: bool, ctrl: bool, double_click: bool) -> void:
@@ -1039,12 +1247,15 @@ func note_finished_picture(entry: Dictionary, show_now: bool) -> void:
 	var rel := str(entry.get("rel_path", entry.get("path", ""))).replace("\\", "/").strip_edges()
 	if rel == "":
 		return
+	var stamp := str(entry.get("v", ""))
 	var item := {
 		"rel_path": rel,
 		"path": str(entry.get("path", rel)).replace("\\", "/"),
 		"filename": rel.get_file(),
-		"v": str(entry.get("v", "")),
+		# The same form as in the gallery list, so both use the same saved picture.
+		"v": str(stamp.to_float()) if stamp.is_valid_int() else stamp,
 		"display_name": str(entry.get("label", rel.get_file())),
+		"run_id": rel.get_slice("/", 0) if rel.contains("/") else "",
 	}
 	if Filter.is_video(item):
 		return
@@ -1052,30 +1263,58 @@ func note_finished_picture(entry: Dictionary, show_now: bool) -> void:
 	# by itself (the user does not want that): double-click opens one.
 	if loaded:
 		_place_finished(item, show_now)
+		if big_list():
+			_dirty[item["run_id"]] = true
+			if show_now and _merge_timer.is_stopped():
+				_merge_timer.start(MERGE_WAIT)
 	_enqueue_download(item)
 
 
 func _place_finished(item: Dictionary, show_now: bool) -> int:
-	if not loaded:
+	if not loaded or Thumbs._key(item) == "":
 		return -1
+	Filter.index_one(item)
+	if _loading or _merging:
+		_late.append(item)              # the list on its way may not have it yet
+	var at := _add_row(item)
+	grid.refresh_paint()
+	_paint_count()
+	return at if show_now else -1
+
+
+## Put one picture in the list, and in the filtered rows where it belongs.
+## Nothing else is sorted or filtered again. Returns its place, or -1.
+func _add_row(item: Dictionary) -> int:
 	var key := Thumbs._key(item)
-	if key == "":
-		return -1
-	var found := -1
-	for i in _all.size():
-		if typeof(_all[i]) == TYPE_DICTIONARY and Thumbs._key(_all[i]) == key:
-			found = i
-			break
-	if found >= 0:
-		_all.remove_at(found)
+	if _keys.has(key) or _keys.size() != _all.size():
+		var at := _find(_all, key)
+		if at >= 0:
+			if str(_all[at].get("v", "")) == str(item.get("v", "")):
+				return _find(_shown, key)       # it is here already
+			_all.remove_at(at)
+			var gone := _find(_shown, key)
+			if gone >= 0:
+				_shown.remove_at(gone)
+				_pool_total -= 1
+				if _viewer_index > gone:
+					_viewer_index -= 1
 	_all.insert(0, item)
-	_apply_filter(true)
-	if not show_now:
+	_keys[key] = true
+	var state := _state()
+	var one: Dictionary = Filter.prepare([item], [], state)
+	_pool_total += int(one.total)
+	if (one.shown as Array).is_empty():
 		return -1
-	for i in _shown.size():
-		if typeof(_shown[i]) == TYPE_DICTIONARY and Thumbs._key(_shown[i]) == key:
-			return i
-	return -1
+	if str(state.sort) == "name":
+		_apply_filter(true)
+		return _find(_shown, key)
+	var place: int = Filter.place_for(_shown, item, str(state.sort))
+	_shown.insert(place, item)
+	if viewer.visible and _viewer_index >= place:
+		_viewer_index += 1
+	if _last_index >= place:
+		_last_index += 1
+	return place
 
 
 func _enqueue_download(item: Dictionary) -> void:
@@ -1336,6 +1575,7 @@ func _options(parent: Node, title: String, choices: Array) -> OptionButton:
 		button.add_item(str(choice[0]))
 		button.set_item_metadata(button.item_count - 1, str(choice[1]))
 	button.select(0)
+	button.get_popup().about_to_popup.connect(_fill_on_open.bind(button))
 	parent.add_child(_labeled(title, button))
 	return button
 
@@ -1363,8 +1603,7 @@ func _select(button: OptionButton, value: String) -> void:
 			return
 	if value == "":
 		return
-	var label := value if value.length() <= 44 else "…" + value.substr(value.length() - 42)
-	button.add_item(label)
+	button.add_item(_short(value))
 	button.set_item_metadata(button.item_count - 1, value)
 	button.select(button.item_count - 1)
 
@@ -1408,6 +1647,7 @@ func _state() -> Dictionary:
 		"run": _chosen(_run, ""),
 		"boxes_all": _boxes_all(),
 		"boxes_on": _boxes_on(),
+		"webp": _webp if _videos.button_pressed else [],
 	}
 
 
@@ -1421,7 +1661,7 @@ func _on_pick(_index: int) -> void:
 	if _filling:
 		return
 	_save_filters()
-	_apply_filter(false)
+	_filter_soon(false)
 
 
 func _on_source(_index: int) -> void:
@@ -1438,7 +1678,7 @@ func _on_videos(on: bool) -> void:
 	if on:
 		_fetch_webp()
 	else:
-		_apply_filter(false)
+		_filter_soon(false)
 
 
 func _on_box_item(index: int) -> void:
@@ -1462,7 +1702,7 @@ func _on_box_item(index: int) -> void:
 	_saved_boxes_on = _boxes_on()
 	_boxes_btn.text = "All" if _saved_boxes_all else "%d boxes" % _saved_boxes_on.size()
 	_save_filters()
-	_apply_filter(false)
+	_filter_soon(false)
 
 
 func _load_filters() -> void:
@@ -1493,6 +1733,7 @@ func _load_filters() -> void:
 
 func _save_filters() -> void:
 	var state := _state()
+	state.erase("webp")
 	state["source"] = _chosen(_source, "all")
 	_saved_boxes_all = bool(state.boxes_all)
 	_saved_boxes_on = state.boxes_on
@@ -1529,26 +1770,48 @@ func reset_filters(save := true) -> void:
 	if source_was != "all":
 		reload()
 	else:
-		_apply_filter(false)
+		_filter_soon(false)
 
 
 func _rebuild_facets() -> void:
 	var state := _state()
-	_fill(_run, Filter.run_ids(_all), _chosen(_run, ""), "All runs")
-	_fill(_batch, Filter.facet_values(_all, state, "batch_name"), _chosen(_batch, ""), "All batches")
-	_fill(_model, Filter.facet_values(_all, state, "checkpoint"), _chosen(_model, ""), "All models")
-	_fill(_character, Filter.facet_values(_all, state, "character_name"), _chosen(_character, ""), "All characters")
+	var want := str([_rev, _all.size(), state.run, state.boxes_all, state.boxes_on])
+	if want == _facets_for:
+		return
+	_paint_facets(Filter.facets(_all, state))
+	_facets_for = want
 
+
+func _paint_facets(lists: Dictionary) -> void:
+	_facets_for = ""
+	_fill(_run, lists.run, _chosen(_run, ""), "All runs")
+	_fill(_batch, lists.batch, _chosen(_batch, ""), "All batches")
+	_fill(_model, lists.model, _chosen(_model, ""), "All models")
+	_fill(_character, lists.character, _chosen(_character, ""), "All characters")
+
+
+const LONG_LIST := 200
 
 func _fill(button: OptionButton, values: Array, current: String, all_label: String) -> void:
 	var vals: Array = values.duplicate()
 	if current != "" and not vals.has(current):
 		vals.append(current)
-	var sig := all_label
-	for value in vals:
-		sig += "|" + str(value)
+	var sig := all_label + "|" + "|".join(PackedStringArray(vals))
 	if str(button.get_meta("sig", "")) == sig and _chosen(button, "") == current:
 		return
+	if button.get_popup().visible:
+		return                              # open right now: next time
+	button.set_meta("sig", sig)
+	# A drop-down list with 2,000 rows takes a second to build, and the runs
+	# change with every picture. A long one is built when it is opened.
+	var long := vals.size() > LONG_LIST
+	button.set_meta("later", vals if long else [])
+	if long:
+		_fit_width(button, vals)
+	_fill_rows(button, ([current] if current != "" else []) if long else vals, current, all_label)
+
+
+func _fill_rows(button: OptionButton, vals: Array, current: String, all_label: String) -> void:
 	var was := _filling
 	_filling = true
 	button.clear()
@@ -1557,14 +1820,38 @@ func _fill(button: OptionButton, values: Array, current: String, all_label: Stri
 	var pick := 0
 	for value in vals:
 		var text := str(value)
-		var label := text if text.length() <= 44 else "…" + text.substr(text.length() - 42)
-		button.add_item(label)
+		button.add_item(_short(text))
 		button.set_item_metadata(button.item_count - 1, text)
 		if text == current:
 			pick = button.item_count - 1
 	button.select(pick)
-	button.set_meta("sig", sig)
 	_filling = was
+
+
+## A long list is opened: build its rows now.
+func _fill_on_open(button: OptionButton) -> void:
+	var vals: Array = button.get_meta("later", [])
+	if vals.is_empty():
+		return
+	button.set_meta("later", [])
+	_fill_rows(button, vals, _chosen(button, ""), button.get_item_text(0))
+
+
+## As wide as the longest name, without asking the button to measure them all.
+func _fit_width(button: OptionButton, vals: Array) -> void:
+	button.fit_to_longest_item = false
+	var longest := ""
+	for value in vals:
+		var text := _short(str(value))
+		if text.length() > longest.length():
+			longest = text
+	var font := button.get_theme_font("font")
+	var wide := font.get_string_size(longest, HORIZONTAL_ALIGNMENT_LEFT, -1, button.get_theme_font_size("font_size")).x + 44.0
+	button.custom_minimum_size.x = maxf(button.custom_minimum_size.x, wide)
+
+
+static func _short(text: String) -> String:
+	return text if text.length() <= 44 else "…" + text.substr(text.length() - 42)
 
 
 func _rebuild_boxes() -> void:
@@ -1627,4 +1914,5 @@ func _fetch_webp() -> void:
 					"webp": is_webp,
 					"src_url": str(row.get("src", "")),
 				})
-	_apply_filter(true)
+	Filter.index(_webp)                 # before a worker can ask for them
+	_filter_soon(true)

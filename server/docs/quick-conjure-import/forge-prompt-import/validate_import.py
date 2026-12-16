@@ -10,7 +10,7 @@ import re
 import sys
 
 FIELDS = {"prompt", "negative", "count", "seed", "checkpoint", "loras", "character", "width", "height", "size",
-          "steps", "cfg", "face_redraw", "face_strength", "face_prompt", "face_model"}
+          "steps", "cfg", "face_redraw", "face_strength", "face_prompt", "face_model", "civitai"}
 
 
 def names_from_list(path):
@@ -69,6 +69,8 @@ def main():
                 problems.append(f"{where}: '{k}' must be a number")
         if "count" in b and isinstance(b["count"], int) and not 1 <= b["count"] <= 32:
             problems.append(f"{where}: 'count' must be 1 to 32")
+        if "civitai" in b and b["civitai"] not in ("sfw", "nsfw"):
+            problems.append(f"{where}: 'civitai' must be \"sfw\" or \"nsfw\"")
         if "loras" in b:
             if not isinstance(b["loras"], list):
                 problems.append(f"{where}: 'loras' must be a list")

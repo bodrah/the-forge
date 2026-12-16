@@ -261,7 +261,16 @@ def run_round(
     run_id = (run_id or "").strip() or _new_run_id()
     # Free VRAM held by prompt-writing LLMs (Gemma / Ollama muse) before image
     # generation — evolve may have just loaded them and they'd starve Comfy.
-    if not dry_run:
+    # A job on the CivitAI box uses nothing of this PC, so nothing here is freed,
+    # unloaded or restarted for it.
+    _paid = bool(cfg.get("_paid"))
+
+    def _give_back() -> bool:
+        """CivitAI box: a failed picture goes back in the line (the queue decides
+        where), so the failure must leave this function instead of being noted."""
+        return _paid and not (_BOARD is not None and _BOARD.cancel_requested())
+
+    if not dry_run and not _paid:
         try:
             from prompt_factory.vram.efficiency import free_prompt_llms
 
@@ -400,6 +409,7 @@ def run_round(
 
     if not dry_run:
         client = ComfyClient(cfg["paths"].get("comfy_url", "http://127.0.0.1:8188"))
+        client.civitai_mode = (cfg.get("generation") or {}).get("civitai_mode")
         if not client.alive():
             raise ComfyError(
                 f"ComfyUI not reachable at {client.base_url}. "
@@ -804,10 +814,11 @@ def run_round(
                 from prompt_factory.resources import sample_resources
                 from prompt_factory.vram import policy_for_vram
 
-                pol = policy_for_vram(float(sample_resources().vram_total_gb or 0))
-                if pol.force_tiled_vae:
+                # (the CivitAI box uses no graphics card of this PC)
+                pol = None if _paid else policy_for_vram(float(sample_resources().vram_total_gb or 0))
+                if pol and pol.force_tiled_vae:
                     tiled_vae = True
-                if pol.force_model_unload:
+                if pol and pol.force_model_unload:
                     force_unload = True
             except Exception:
                 pass
@@ -859,7 +870,8 @@ def run_round(
                 try:
                     from prompt_factory.vram.engine_mode import ensure_for_profile
 
-                    ensure_for_profile(profile_id, log)
+                    if not _paid:
+                        ensure_for_profile(profile_id, log)
                 except Exception as e:  # noqa: BLE001
                     log(f"engine mode check failed (continuing): {e}")
                 workflow = build_profile_workflow(
@@ -1089,6 +1101,8 @@ def run_round(
                     except Exception:
                         pass
             except Exception as exc:  # noqa: BLE001
+                if _give_back():
+                    raise
                 report.failed += len(pending)
                 report.errors.append(f"{job_id} multi-gen: {exc}")
                 log(f"FAIL {job_id} multi-gen: {exc}")
@@ -1186,10 +1200,11 @@ def run_round(
                 from prompt_factory.resources import sample_resources
                 from prompt_factory.vram import policy_for_vram
 
-                pol = policy_for_vram(float(sample_resources().vram_total_gb or 0))
-                if pol.force_tiled_vae:
+                # (the CivitAI box uses no graphics card of this PC)
+                pol = None if _paid else policy_for_vram(float(sample_resources().vram_total_gb or 0))
+                if pol and pol.force_tiled_vae:
                     tiled_vae = True
-                if pol.force_model_unload:
+                if pol and pol.force_model_unload:
                     force_unload = True
             except Exception:
                 pass
@@ -1217,7 +1232,8 @@ def run_round(
             try:
                 from prompt_factory.vram.engine_mode import ensure_for_profile
 
-                ensure_for_profile(profile_id, log)
+                if not _paid:
+                    ensure_for_profile(profile_id, log)
             except Exception as e:  # noqa: BLE001
                 log(f"engine mode check failed (continuing): {e}")
             workflow = build_profile_workflow(
@@ -1442,6 +1458,8 @@ def run_round(
                     extra += " · preview=post-face-redraw"
                 log(f"ok WebP {webp_path}{extra}")
             except Exception as exc:  # noqa: BLE001
+                if _give_back():
+                    raise
                 report.failed += 1
                 report.errors.append(f"{job_id}/{i:02d}: {exc}")
                 log(f"FAIL {job_id}/{i:02d}: {exc}")
@@ -1481,7 +1499,7 @@ def run_round(
     save_jobs(jobs_path, jobs)
 
     # Outline §5 — free VRAM after generate stage (mandatory below threshold)
-    if not dry_run:
+    if not dry_run and not _paid:
         try:
             from prompt_factory.resources import sample_resources
             from prompt_factory.vram import comfy_free_memory, should_force_unload

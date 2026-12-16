@@ -24,6 +24,7 @@ object QcImport {
         "character" to listOf("character", "character_name", "folder"), "width" to listOf("width"),
         "height" to listOf("height"), "size" to listOf("size", "resolution"), "steps" to listOf("steps"),
         "cfg" to listOf("cfg"), "box" to listOf("box", "machine", "render_box", "gpu_box"),
+        "civitai" to listOf("civitai", "civitai_mode", "civitai_rating", "buzz"),
     )
 
     fun canon(key: String): String {

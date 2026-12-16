@@ -15,7 +15,8 @@
 #   * count = how many pictures of that prompt (1 to 32).  size can be written 896x1152 or as width/height.
 #
 # FIELDS: prompt, negative, count, seed, checkpoint, loras, character, size (or width + height), steps, cfg,
-#         face_redraw (yes/no), face_strength, face_prompt, face_model
+#         face_redraw (yes/no), face_strength, face_prompt, face_model,
+#         civitai (sfw = blue Buzz, nsfw = yellow Buzz; only for jobs that the CivitAI box makes)
 
 defaults: yes
 checkpoint: krea_2_anime_v1.4_fp8.safetensors
@@ -27,6 +28,7 @@ steps: 8
 cfg: 1
 count: 1
 face_redraw: no
+civitai: sfw
 ---
 FIRST PROMPT: write the whole prompt here. It can wrap onto more lines.
 ---
@@ -38,6 +40,7 @@ SECOND PROMPT with its own settings: 3 pictures, a fixed seed and a different Lo
 loras: none
 character: OtherFolder
 size: 832x1216
+civitai: nsfw
 THIRD PROMPT: no LoRA at all, saved in another character folder, different size.
 ---
 checkpoint: another_model_fp8.safetensors

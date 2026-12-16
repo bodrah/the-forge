@@ -237,7 +237,7 @@ def delivery_targets(cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], list[di
     ready: list[dict[str, Any]] = []
     blocked: list[dict[str, str]] = []
     for inst in _inst.load(cfg):
-        if inst["id"] == local_id or not inst.get("enabled"):
+        if inst["id"] == local_id or not inst.get("enabled") or inst.get("paid"):
             continue
         why = delivery_problem(cfg, inst)
         if why:

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PrivateAttr
 
+from prompt_factory.box_state import clean_mode as _clean_mode
 from prompt_factory.character.pack import (
     is_locked,
     load_pack,
@@ -75,6 +76,9 @@ class RunBody(BaseModel):
     # Image to image (🖼 Img2Img tab): start from this picture. None = normal.
     init_image: str | None = None
     denoise: float | None = None
+    # CivitAI box only: "sfw" = blue Buzz, "nsfw" = yellow Buzz for THIS run.
+    # None = the SFW / NSFW switch on the Queue page.
+    civitai: str | None = None
     round: int = 0
     run_id: str | None = None
     dry_run: bool = False
@@ -451,6 +455,8 @@ class QuickGenBody(BaseModel):
     # much of it changes (0 = nothing, 1 = everything).
     init_image: str | None = None
     denoise: float | None = None
+    # CivitAI box only: "sfw" or "nsfw" for this job. None = the Queue page's switch.
+    civitai: str | None = None
     # Rush Conjuration: put the job(s) at the FRONT of the waiting line, in
     # order, in this one call (behind whatever is rendering). Ignored with jail.
     front: bool = False
@@ -826,8 +832,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         rows = _inst.load(c)
         default_id = _inst.default_instance(c)["id"]
         if not _scope.is_owner():
-            # names only: no addresses, keys or ssh details
-            rows = [{k: r.get(k) for k in ("id", "name", "features")} for r in rows]
+            # names only: no addresses, keys or ssh details. And never the box
+            # that spends the owner's Buzz.
+            rows = [{k: r.get(k) for k in ("id", "name", "features")} for r in rows if not r.get("paid")]
+        else:
+            rows = [{**r, "state": _box_row(r)} for r in rows]
         return {
             "instances": rows,
             "features": _inst.FEATURES,
@@ -841,13 +850,85 @@ def create_app(config_path: str | None = None) -> FastAPI:
         rows = body.get("instances")
         if not isinstance(rows, list) or not rows:
             raise HTTPException(400, "need at least one instance")
+        # "This box costs money" can never be lost by a page that does not know it.
+        pay = {i["id"]: i["url"] for i in _inst.load(cfg()) if i.get("paid")}
         for r in rows:
+            if r.get("id") in pay:
+                r.update(paid=True, url=pay[r["id"]])
             if not str(r.get("url") or "").strip():
                 raise HTTPException(400, f"instance {r.get('name') or '?'} has no URL")
         from prompt_factory.config import DEFAULT_CONFIG
 
         saved = _inst.save(Path(cfg_holder["path"] or DEFAULT_CONFIG), rows)
         return {"ok": True, "instances": saved}
+
+    def _box_row(inst: dict) -> dict:
+        """One render box as the Queue page shows it."""
+        from prompt_factory import box_state as _bs
+
+        row = {"id": inst["id"], "name": inst["name"], "paid": bool(inst.get("paid")),
+               "on": _bs.is_on(inst), "why": _bs.why(inst["id"])}
+        if inst.get("paid"):
+            row.update(mode=_bs.mode(inst["id"]), slots=_bs.slots(inst))
+        return row
+
+    def _box_rows() -> list[dict]:
+        from prompt_factory import instances as _inst
+
+        rows = [i for i in _inst.load(cfg()) if i.get("enabled")] if _scope.is_owner() else []
+        return [_box_row(i) for i in rows] if len(rows) > 1 else []     # one box: nothing to choose
+
+    @app.post("/api/instances/{box_id}/set")
+    def api_instances_set(box_id: str, body: dict):
+        """Which boxes work. body: {"on": true} and, for the CivitAI box,
+        {"mode": "sfw"|"nsfw"} (which Buzz pays) and {"slots": 1-20} (jobs at once)."""
+        from prompt_factory import box_state as _bs
+        from prompt_factory import instances as _inst
+
+        if not _scope.is_owner():
+            raise HTTPException(403, "only the owner can do this")
+        inst = _inst.by_id(cfg(), box_id)
+        if not inst:
+            raise HTTPException(404, "no such box")
+        if "mode" in body:
+            if not inst.get("paid") or body["mode"] not in _bs.MODES:
+                raise HTTPException(400, "mode must be sfw or nsfw")
+            _bs.update(inst["id"], mode=body["mode"], why="")     # "out of yellow" says nothing about green
+        if "slots" in body:
+            try:
+                n = max(1, min(int(body["slots"]), 20))
+            except (TypeError, ValueError):
+                raise HTTPException(400, "slots must be a number from 1 to 20")
+            _bs.update(inst["id"], slots=n)
+        if "on" in body:
+            _bs.switch(inst["id"], bool(body["on"]))
+            _paid_bad.pop(inst["id"], None)         # a fresh start: forget old failures
+            _lane_health.pop(inst["id"], None)
+            _box_lists["at"] = 0.0                  # the shared model list changes with it
+        with _vidq_lock:
+            if _vidq_state["started"]:
+                _vidq_ensure_lanes_locked()
+        return {"ok": True, "box": _box_row(inst)}
+
+    _buzz_cache: dict[str, Any] = {"at": 0.0, "data": None}
+
+    @app.get("/api/civitai/buzz")
+    def api_civitai_buzz():
+        """The owner's Buzz: blue, green, yellow."""
+        from prompt_factory.civitai_box.api import Civitai
+        from prompt_factory.downloads import keys as _keys
+
+        if not _scope.is_owner():
+            raise HTTPException(403, "only the owner can do this")
+        if not _buzz_cache["data"] or time.time() - _buzz_cache["at"] > 20:
+            key = _keys.get_civitai_key(cfg())[0]
+            if not key:
+                raise HTTPException(400, "there is no CivitAI key in The Vault")
+            try:
+                _buzz_cache.update(at=time.time(), data=Civitai(key, tries=1, sleep=lambda s: None).balance())
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(502, f"CivitAI did not say how much Buzz there is: {e}")
+        return _buzz_cache["data"]
 
     @app.post("/api/instances/detect")
     def api_instances_detect(body: dict):
@@ -1526,6 +1607,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return copy.deepcopy(c)   # unknown box: still never the live object
         c2 = copy.deepcopy(c)
         c2.setdefault("paths", {})["comfy_url"] = inst["url"]
+        if inst.get("paid"):
+            c2["_paid"] = True          # this job uses nothing of this PC, and costs money
         return c2
 
     # Saved copies of the model and LoRA lists (see prompt_factory/list_cache.py): served at once,
@@ -1767,11 +1850,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
         try:
             import requests as _rq
 
-            r = _rq.get(comfy_url.rstrip("/") + "/object_info/LoraLoader", timeout=8)
-            r.raise_for_status()
-            refs = list(
-                r.json()["LoraLoader"]["input"]["required"]["lora_name"][0] or []
-            )
+            if c.get("_paid"):
+                from prompt_factory.civitai_box import book as _book
+
+                refs = _book.names("loras", c)
+            else:
+                r = _rq.get(comfy_url.rstrip("/") + "/object_info/LoraLoader", timeout=8)
+                r.raise_for_status()
+                refs = list(
+                    r.json()["LoraLoader"]["input"]["required"]["lora_name"][0] or []
+                )
         except Exception:
             source = "disk"
             # Fallback: scan the Swarm lora folder + PF's own
@@ -1950,6 +2038,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         from prompt_factory.gen_progress import all_boards
 
         from prompt_factory import instances as _inst
+        from prompt_factory.box_state import base_id as _base_id
 
         c = cfg()
         default_id = _inst.default_instance(c)["id"]
@@ -1957,10 +2046,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return {"lanes": {}, "default": default_id}
         out: dict[str, Any] = {}
         for lane, board in all_boards().items():
-            snap = board.snapshot()
             # "" is the default box's board — name it so the UI can match it
-            # against the lane on each job.
-            out[lane or default_id] = {
+            # against the lane on each job. The CivitAI box has one board per
+            # job at once; on the page it is one box.
+            name = _base_id(lane or default_id)
+            if (out.get(name) or {}).get("running"):
+                continue
+            snap = board.snapshot()
+            out[name] = {
                 "status": snap.get("status"),
                 "running": board.is_running(),
                 "total_images": snap.get("total_images"),
@@ -2310,11 +2403,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
         extras = [x for x in (body.extra_lora_names or []) if str(x).strip()]
         img_prof = (body.image_profile or "").strip() or None
 
-        # Self-heal Comfy port before queueing (persist if we found a new live port)
+        # Self-heal Comfy port before queueing (persist if we found a new live port).
+        # Never for the CivitAI box: its address must not become this PC's engine.
         try:
             from prompt_factory.comfy.discover import ensure_comfy_url
 
-            heal = ensure_comfy_url(c, persist=True)
+            heal = {} if c.get("_paid") else ensure_comfy_url(c, persist=True)
             if heal.get("url"):
                 c.setdefault("paths", {})["comfy_url"] = heal["url"]
         except Exception:
@@ -2346,6 +2440,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             gen["denoise"] = float(_dn) if _dn is not None else 0.6
         else:
             gen.pop("init_image", None)
+        gen["civitai_mode"] = _clean_mode(getattr(body, "civitai", None))
         if body.jobs_per_round is not None:
             batch["jobs_per_round"] = max(1, min(int(body.jobs_per_round), 64))
         if body.images_per_job is not None:
@@ -2361,7 +2456,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         c["batch"] = batch
 
         # Persist defaults so next open of UI keeps last values
-        if body.persist_settings:
+        if body.persist_settings and not c.get("_paid"):
             try:
                 from prompt_factory.generation_settings import set_generation_in_yaml
                 import yaml as _yaml
@@ -2730,6 +2825,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             face_strength=body.face_strength,
             init_image=((body.init_image or "").strip() or None),
             denoise=body.denoise,
+            civitai=_clean_mode(body.civitai),
         )
         _i2i_mark = "🖼 " if (body.init_image or "").strip() else "⚡ "
         label = _i2i_mark + (pos[:44] + ("…" if len(pos) > 44 else ""))
@@ -2834,6 +2930,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         "face_prompt": ["face_prompt", "face_detail_prompt"],
         "face_model": ["face_model", "face_checkpoint"],
         "box": ["box", "machine", "render_box", "gpu_box"],
+        "civitai": ["civitai", "civitai_mode", "civitai_rating", "buzz"],
     }
     # Same safety table as the page: model families a box must NOT be given.
     _QGI_BOX_BLOCK = {
@@ -2925,6 +3022,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 re.fullmatch(r"(?i)1|true|yes|y|on", str(o["face_redraw"]).strip()))
         if "loras" in o:
             out["loras"] = _qgi_loras(o["loras"])
+        if "civitai" in o:
+            out["civitai"] = _clean_mode(o["civitai"])
         return {k: v for k, v in out.items() if v is not None}
 
     def _qgi_profile(ck: str) -> str | None:
@@ -3041,6 +3140,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 face_strength=m.get("face_strength") if face else None,
                 face_prompt=m.get("face_prompt") if face else None,
                 face_checkpoint=m.get("face_model") if face else None,
+                civitai=m.get("civitai"),
             )
             plan.append((i, m, body))
 
@@ -3052,6 +3152,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         for i, m, body in plan:
             row = {"n": i, "prompt": m["prompt"][:80], "box": body.instance,
                    "checkpoint": body.checkpoint, "count": body.count}
+            if body.civitai:
+                row["civitai"] = body.civitai
             if dry_run:
                 row["ok"] = True
                 results.append(row)
@@ -3112,7 +3214,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     j["finished"] = time.time()
                     cancelled.append(j["id"])
                 elif j["status"] == "running":
-                    running.append((j["id"], _lane_of(j)))
+                    running.append((j["id"], j.get("board") or _lane_of(j)))
             _vidq_save_locked()
         interrupted: list[str] = []
         for jid, lane in running:
@@ -5619,7 +5721,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
         feat = _KIND_FEATURE.get(kind, "")
         if not feat:
             return str(instance or default_id)
-        allowed = {i["id"] for i in _inst.for_feature(c, feat)}
+        # The CivitAI box: only the owner's own picture jobs.
+        allowed = {i["id"] for i in _inst.for_feature(c, feat)
+                   if not i.get("paid") or (kind == "img" and _scope.is_owner())}
         if instance == "auto":
             # Balanced: stays unassigned until a live lane claims it.
             return "auto"
@@ -5635,10 +5739,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return str(job.get("instance") or _inst.default_instance(cfg())["id"])
 
     def _vidq_lanes() -> list[str]:
-        """Every box that should have a worker thread."""
+        """Every worker thread there should be: one per box, and for the CivitAI
+        box one per job at once ("civitai", "civitai#2", "civitai#3" ...)."""
+        from prompt_factory import box_state as _bs
         from prompt_factory import instances as _inst
 
-        return [i["id"] for i in _inst.load(cfg()) if i["enabled"]]
+        return [i["id"] if n == 0 else f"{i['id']}#{n + 1}"
+                for i in _inst.load(cfg()) if i["enabled"] for n in range(_bs.slots(i))]
 
     def _vidq_ensure_lanes_locked() -> None:
         """Start a worker per box. Caller holds _vidq_lock.
@@ -5903,76 +6010,245 @@ def create_app(config_path: str | None = None) -> FastAPI:
             _sess_on_enqueue(job)
         return job, ahead
 
-    _matched_cache: dict[str, Any] = {"at": 0.0, "types": {}}
+    # ── Which box can take which job ──────────────────────────────────────
+    # Any number of boxes. A job on the shared line goes to the first box that
+    # is switched on, awake, and HAS the model (each box may call it something
+    # else). Network calls happen in _box_ask, never while the line is locked.
+    from prompt_factory.civitai_box import marks as _marks
 
-    def _matched_types() -> dict:
-        """Matched-model tables, cached briefly — every balanced job needs them."""
-        import time as _t
+    _box_lists: dict[str, Any] = {"at": 0.0, "boxes": {}, "tables": {}}
+    _box_lists_lock = threading.Lock()
+    _box_seen: dict[str, float] = {}        # box -> last time it answered
+    _lane_health: dict[str, float] = {}     # box -> last time it looked dead
+    _can_memo: dict[tuple, bool] = {}       # (box, model, LoRAs) -> has them all
+    _paid_bad: dict[str, dict[str, int]] = {}   # box -> failures in a row, per kind
 
+    # Model families a box cannot run at all, even from the shared line.
+    # For example {"<box id>": {"krea2"}}. Empty = every box may try everything.
+    _SHARED_BLOCK: dict[str, set[str]] = {}
+
+    def _inst_all() -> list[dict]:
         from prompt_factory import instances as _inst
-        from prompt_factory.remote import identity as _ident
+
+        return _inst.load(cfg())
+
+    def _box_now(box: str) -> dict | None:
+        from prompt_factory import instances as _inst
+
+        return _inst.by_id(cfg(), box)
+
+    def _box_off(inst: dict | None) -> bool:
+        """Unticked on the Queue page. A box hidden in Settings still finishes
+        the jobs that were given to it, as before."""
+        from prompt_factory import box_state as _bs
+
+        if not inst:
+            return False
+        if inst.get("paid"):
+            return not _bs.is_on(inst)
+        return (_bs.load().get(inst["id"]) or {}).get("on") is False
+
+    def _box_models_now(fresh: bool = False) -> dict[str, dict[str, list[str]]]:
+        """{box: {type: [names]}} for every box that is switched on and awake."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from prompt_factory import box_state as _bs
+        from prompt_factory import instances as _inst
         from prompt_factory.remote import parity as _par
 
-        if _t.time() - _matched_cache["at"] > 120:
-            live = {i["id"]: _par.box_models(i["url"])
-                    for i in _inst.load(cfg()) if i.get("enabled") and i.get("url")}
-            _matched_cache["types"] = {
-                t: _ident.match_names({b: live[b].get(t, []) for b in live})["matched"]
-                for t in ("checkpoints", "loras")}
-            _matched_cache["at"] = _t.time()
-        return _matched_cache["types"]
+        with _box_lists_lock:
+            if time.time() - _box_lists["at"] < (5 if fresh else 120):
+                return _box_lists["boxes"]
+            rows = [i for i in _inst_all() if i.get("url") and _bs.is_on(i)]
 
-    def _localize_balanced(job: dict, lane: str) -> None:
-        """Rewrite the job's model names into the claiming box's spelling.
+            def _one(i: dict) -> tuple[str, dict | None]:
+                return i["id"], (_par.box_models(i["url"], timeout=25) if _inst.alive(i, timeout=3.0) else None)
+
+            with ThreadPoolExecutor(max_workers=max(1, min(8, len(rows)))) as ex:
+                got = {k: v for k, v in ex.map(_one, rows) if v is not None}
+            _box_lists.update(at=time.time(), boxes=got, tables={
+                t: _match_boxes(got, t)["matched"] for t in ("checkpoints", "diffusion_models", "loras")})
+            _can_memo.clear()
+            return got
+
+    def _match_boxes(live: dict, mtype: str) -> dict:
+        from prompt_factory.remote import identity as _ident
+
+        paid = {i["id"] for i in _inst_all() if i.get("paid")}
+        return _ident.match_names({b: live[b].get(mtype, []) for b in live}, exact_only=paid)
+
+    def _name_on(box: str, name: str, kinds: tuple[str, ...]) -> str | None:
+        """What this box calls a model, or None when it does not have it."""
+        want = str(name or "").replace("\\", "/")
+        for t in kinds:
+            for e in _box_lists["tables"].get(t) or []:
+                if box in e["per_box"] and (
+                        want == e["key"].replace("\\", "/")
+                        or want in {v.replace("\\", "/") for v in e["per_box"].values()}):
+                    return e["per_box"][box]
+        base = want.rsplit("/", 1)[-1].lower()
+        for t in kinds:
+            for n in (_box_lists["boxes"].get(box) or {}).get(t) or []:
+                if n.rsplit("/", 1)[-1].lower() == base:
+                    return n
+        return None
+
+    _MODEL_KINDS = ("checkpoints", "diffusion_models")
+
+    def _split_weight(entry: str) -> tuple[str, str]:
+        """ "name::0.8" -> ("name", "::0.8") """
+        name, sep, w = str(entry).rpartition("::")
+        if sep and w.replace(".", "", 1).replace("-", "", 1).isdigit():
+            return name, sep + w
+        return str(entry), ""
+
+    def _body_for_box(body: Any, box: str) -> Any:
+        """A copy of the job's settings in this box's own spelling.
 
         The dropdown holds the LOCAL spelling; the render must use whatever
         THIS box calls the same model. This is the whole reason names never
-        need renaming on disk.
+        need renaming on disk. The job itself keeps the names you picked, so it
+        can still go to any other box.
         """
-        from prompt_factory.remote import identity as _ident
-
-        body = (job.get("params") or {}).get("body")
-        if body is None:
-            return
-        tables = _matched_types()
-        ck = getattr(body, "checkpoint", None)
+        _box_models_now()
+        one = body.model_copy(deep=True)
+        ck = getattr(one, "checkpoint", None)
         if ck:
-            body.checkpoint = _ident.translate(ck, lane, tables.get("checkpoints") or [])
-        loras = getattr(body, "lora_names", None) or []
-        if loras:
-            # Entries arrive as "name::weight" — the weight must survive the
-            # translation or a balanced job loses it silently on one box.
-            def _tx(entry: str) -> str:
-                name, sep, w = str(entry).rpartition("::")
-                if sep and w.replace(".", "", 1).replace("-", "", 1).isdigit():
-                    return _ident.translate(name, lane, tables.get("loras") or []) + "::" + w
-                return _ident.translate(entry, lane, tables.get("loras") or [])
-            body.lora_names = [_tx(lr) for lr in loras]
-        fck = getattr(body, "face_checkpoint", None)
+            one.checkpoint = _name_on(box, ck, _MODEL_KINDS) or ck
+        for field in ("lora_names", "extra_lora_names"):
+            loras = getattr(one, field, None) or []
+            if loras:
+                parts = [_split_weight(x) for x in loras]
+                setattr(one, field, [(_name_on(box, n, ("loras",)) or n) + w for n, w in parts])
+        fck = getattr(one, "face_checkpoint", None)
         if fck:
-            body.face_checkpoint = _ident.translate(fck, lane, tables.get("checkpoints") or [])
+            one.face_checkpoint = _name_on(box, fck, _MODEL_KINDS) or fck
+        return one
 
-    _lane_health: dict[str, float] = {}     # lane -> last time it looked dead
+    def _box_known(box: str) -> bool:
+        """Did this box answer a moment ago, and is its model list loaded?"""
+        now = time.time()
+        return (now - _box_seen.get(box, 0) < 20 and box in _box_lists["boxes"]
+                and now - _box_lists["at"] < 600)
 
-    def _lane_can(lane: str, job: dict) -> bool:
-        """May this lane claim this balanced job right now?
-
-        A box that just failed a liveness check sits out for 30s instead of
-        eating every queued job and erroring them one by one.
-        """
+    def _box_ask(box: str) -> None:
+        """Is the box awake, and what can it make? A box that does not answer
+        sits out for 30 s instead of eating every queued job."""
         from prompt_factory import instances as _inst
 
-        if job.get("kind") not in ("img",):
+        inst = _box_now(box)
+        try:
+            if inst and _inst.alive(inst, timeout=3.0):
+                if box not in _box_models_now():
+                    _box_lists["at"] = 0.0          # it woke up after the last look
+                    _box_models_now()
+                if box in _box_lists["boxes"]:
+                    _box_seen[box] = time.time()
+                    return
+        except Exception:
+            pass
+        _lane_health[box] = time.time()
+
+    def _family_of(body: Any) -> str:
+        fam = str(getattr(body, "image_profile", None) or "").strip().lower()
+        return fam or str(_qgi_profile(str(getattr(body, "checkpoint", None) or "")) or "")
+
+    def _paid_refuses(inst: dict, job: dict) -> str:
+        """Why the CivitAI box cannot make this job, or "" when it can."""
+        from prompt_factory.detail.face_redraw import load_face_redraw_state
+
+        if (job.get("owner") or "owner") != "owner":
+            return "only the owner's jobs go to CivitAI"
+        body = (job.get("params") or {}).get("body")
+        if body is None or _family_of(body) != "krea2":
+            return "only Krea 2 jobs go to CivitAI"
+        if getattr(body, "init_image", None):
+            return "CivitAI cannot start from another picture here"
+        if max(1, int(body.images_per_job or 1)) * max(1, int(body.jobs_per_round or 1)) * max(1, int(body.rounds or 1)) != 1:
+            return "CivitAI takes jobs with one picture"
+        redraw = body.face_redraw
+        if redraw is None:
+            redraw = bool(load_face_redraw_state(cfg()).get("enabled"))
+        if redraw:
+            return "CivitAI cannot repaint faces"
+        return ""
+
+    def _lane_can(inst: dict | None, job: dict) -> bool:
+        """May this box take this job from the shared line? Quick: the line can
+        hold 20,000 jobs and is locked while this runs."""
+        if not inst or not inst.get("enabled") or job.get("kind") != "img":
             return False                     # only images balance for now
-        if time.time() - _lane_health.get(lane, 0) < 30:
-            return False
-        inst = _inst.by_id(cfg(), lane)
-        if not inst or not inst.get("enabled"):
-            return False
-        if not _inst.alive(inst, timeout=3.0):
-            _lane_health[lane] = time.time()
-            return False
-        return True
+        box = inst["id"]
+        if box in (job.get("not_on") or ()):
+            return False                     # this box gave the job back for good
+        body = (job.get("params") or {}).get("body")
+        if box not in _box_lists["boxes"] or body is None:
+            return True                      # not asked yet: the caller asks first
+        ck = getattr(body, "checkpoint", None) or ""
+        loras = tuple(getattr(body, "extra_lora_names", None) or ())
+        key = (box, ck, loras, getattr(body, "image_profile", None))
+        ok = _can_memo.get(key)
+        if ok is None:
+            ok = _family_of(body) not in _SHARED_BLOCK.get(box, ())
+            names = ([(ck, _MODEL_KINDS)] if ck else []) + [(_split_weight(x)[0], ("loras",)) for x in loras]
+            for name, kinds in names:
+                if ok and not _name_on(box, name, kinds):
+                    # A box that costs money must HAVE it. For the others only a
+                    # model that another box is known to have is a reason to
+                    # leave the job: an unknown name is tried, as before.
+                    ok = not inst.get("paid") and not any(
+                        _name_on(b, name, kinds) for b in _box_lists["boxes"] if b != box)
+            if inst.get("paid") and not ck:
+                ok = False
+            _can_memo[key] = ok
+        return ok and not (inst.get("paid") and _paid_refuses(inst, job))
+
+    _PAID_LIMIT = {"blurred": 5, "refused": 5, "retry": 3}
+
+    def _paid_failed(inst: dict, job: dict, msg: str) -> bool:
+        """A picture on the CivitAI box failed. The job goes back to the TOP of
+        the line; a box that cannot work (no Buzz) or keeps failing switches
+        itself off, with the reason on the Queue page. True = it is back in line."""
+        from prompt_factory import box_state as _bs
+        from prompt_factory import events as _ev
+        from prompt_factory import instances as _inst
+        from prompt_factory.queue.rush import rush_index as _ri
+
+        box = inst["id"]
+        kind, text = _marks.read(msg)
+        off = ""
+        back = False
+        with _vidq_lock:
+            if kind == "stop":
+                off = text
+            else:
+                row = _paid_bad.setdefault(box, {})
+                row[kind] = row.get(kind, 0) + 1
+                if row[kind] >= _PAID_LIMIT[kind]:
+                    off = f"{row[kind]} jobs in a row failed. The last one: {text}"
+            if off and _bs.is_on(inst):
+                _bs.switch(box, False, off)
+            job.pop("board", None)
+            if job["status"] == "running":      # not when you cancelled it meanwhile
+                back = True
+                job.update(status="queued", started=None, error=None, finished=None)
+                if kind in ("blurred", "refused"):
+                    # CivitAI will not make this one. This PC does, and the job
+                    # never goes back there, also not after a Rebalance.
+                    job.update(instance=_inst.default_instance(cfg())["id"], balanced=False,
+                               not_on=sorted({*(job.get("not_on") or ()), box}))
+                else:
+                    job.update(instance="auto", balanced=True)
+                if job in _vidq:
+                    _vidq.remove(job)
+                    _vidq.insert(_ri(_vidq), job)
+            _vidq_save_locked()
+        try:
+            _ev.log("civitai", f"{job['id']}: {kind} — {text}" + (" — box switched off" if off else ""),
+                    job=job["id"])
+        except Exception:
+            pass
+        return back
 
     def _lane_cooldown(lane: str) -> None:
         """A box's house rule: rest after every N images. Config-driven, so it
@@ -5995,9 +6271,19 @@ def create_app(config_path: str | None = None) -> FastAPI:
             time.sleep(secs)
 
     def _vidq_loop(lane: str = "") -> None:
-        """One worker per render box. Serves only jobs assigned to `lane`, so
-        boxes run in parallel instead of taking turns."""
+        """One worker per render box (the CivitAI box has one per job at once).
+        Serves only jobs assigned to its box, so boxes run in parallel instead
+        of taking turns."""
+        from prompt_factory import box_state as _bs
+
+        worker, lane = lane, _bs.base_id(lane)      # "civitai#2" works for box "civitai"
+        slot = int(worker.partition("#")[2] or 1)
         while True:
+            me = _box_now(lane)
+            paid = bool((me or {}).get("paid"))
+            if slot > _bs.slots(me):                # fewer jobs at once than before
+                time.sleep(3.0)
+                continue
             with _vidq_lock:
                 paused = _vidq_meta["paused"]
                 resume_at = _vidq_meta["resume_at"]
@@ -6005,11 +6291,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
             # while the queue is held, since the GPU is free during prep and the
             # user wants the prompt now, not after the batch is released.
             only_vprompt = False
-            if paused:
-                if resume_at and time.time() >= resume_at:
+            switched_off = _box_off(me)             # an unticked box is held like a paused line
+            if paid and (switched_off or (paused and slot > 1)):
+                time.sleep(2.0)                     # it only makes pictures: nothing to prepare
+                continue
+            if paused or switched_off:
+                if paused and resume_at and time.time() >= resume_at:
                     with _vidq_lock:
                         _vidq_meta.update(paused=False, resume_at=None, pause_reason="")
                         _vidq_save_locked()
+                    if switched_off:
+                        continue
                 else:
                     with _vidq_lock:
                         has_vp = any(
@@ -6022,6 +6314,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         continue
                     only_vprompt = True
             job = None
+            ask_first = False
             with _vidq_lock:
                 if only_vprompt:
                     job = next(
@@ -6040,19 +6333,26 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         # Nothing of my own — claim a balanced job. The claim
                         # happens under the lock, so two lanes can never take
                         # the same one (that is the double-render guard).
-                        job = next(
-                            (j for j in _vidq
-                             if j["status"] == "queued"
-                             and j.get("instance") == "auto"
-                             and _lane_can(lane, j)),
-                            None,
-                        )
+                        if time.time() - _lane_health.get(lane, 0) >= 30:
+                            job = next(
+                                (j for j in _vidq
+                                 if j["status"] == "queued"
+                                 and j.get("instance") == "auto"
+                                 and _lane_can(me, j)),
+                                None,
+                            )
+                        if job is not None and not _box_known(lane):
+                            # Is the box awake, and which models does it have?
+                            # That takes a network call, so never under the lock.
+                            job, ask_first = None, True
                         if job is not None:
                             job["instance"] = lane
                             job["balanced"] = True
                 if job:
                     job["status"] = "running"
                     job["started"] = time.time()
+                    if paid:
+                        job["board"] = worker
                     _vidq_save_locked()
                 # Finished entries are trimmed to the last 20, but FAILED ones are
                 # kept (up to 500): they are the only record of what still has to
@@ -6064,13 +6364,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 failed = [j for j in _vidq if j["status"] == "error"]
                 for j in failed[:-500]:
                     _vidq.remove(j)
+            if ask_first:
+                _box_ask(lane)
+                continue
             if not job:
-                time.sleep(1.0)
+                # A long line with nothing for this box: look less often.
+                time.sleep(1.0 if len(_vidq) < 3000 else 3.0)
                 continue
             # Work in the job owner's folder (cfg() reads this). Owner / old
             # rows with no owner keep the normal outputs folder.
             _o = job.get("owner") or "owner"
             _scope.SCOPE_UID.set(None if _o == "owner" else _o)
+            given_back = False
             # A model file or node pack this job finds missing is offered for
             # download (missing_deps); the job goes back in the line once it is in place.
             from prompt_factory import missing_deps as _md
@@ -6094,13 +6399,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 elif job["kind"] == "story":
                     job["result"] = _execute_story(job["params"], job)
                 elif job["kind"] == "img":
-                    if job.get("balanced"):
-                        _localize_balanced(job, _lane_of(job))
+                    run_body = job["params"]["body"]
+                    if paid:
+                        no = _paid_refuses(me, job)
+                        if no:
+                            raise RuntimeError(_marks.mark("refused", no))
+                    if job.get("balanced") or paid:
+                        run_body = _body_for_box(run_body, lane)
                     job["result"] = _execute_img(
-                        job["params"]["body"],
+                        run_body,
                         jobs_path_override=job["params"].get("jobs_path"),
-                        instance=_lane_of(job),
+                        instance=worker if paid else _lane_of(job),
                     )
+                    if paid:
+                        _paid_bad.pop(lane, None)       # it works again
                     # Every picture failed because something is missing: that is a
                     # failed job (it is retried once the file is in place), not "done".
                     _r = job["result"] or {}
@@ -6124,6 +6436,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 _sess_on_done(job)
             except Exception as e:
                 msg = str(e)
+                # CivitAI box: what went wrong THERE is handled there. A fault in
+                # the job itself is an error here, as on any other box.
+                if paid and job["kind"] == "img" and (
+                        "[civitai:" in msg or job["status"] != "running" or any(
+                            t in msg.lower() for t in ("reachable", "timed out", "timeout", "connection",
+                                                       "already running"))):
+                    given_back = _paid_failed(me, job, msg)
+                    continue
                 # A balanced job whose box died mid-render goes BACK IN THE
                 # LINE for the other box — that is the whole point of
                 # balancing. Only connectivity-shaped failures qualify; a bad
@@ -6215,7 +6535,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
             finally:
                 # A job put back in the line has NOT finished - stamping it
                 # would make the UI show it as complete while it waits.
-                if job["status"] != "queued":
+                # (given_back: another box may have started it already.)
+                if job["status"] != "queued" and not given_back:
                     job["finished"] = time.time()
                 with _vidq_lock:
                     _vidq_save_locked()
@@ -6400,7 +6721,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         lanes = {i["id"]: i["name"] for i in _inst.load(cfg())}
         if not _scope.is_owner():
             lanes = {}
-        return {"jobs": jobs, "meta": meta, "lanes": lanes, "multi": len(lanes) > 1}
+        return {"jobs": jobs, "meta": meta, "lanes": lanes, "multi": len(lanes) > 1,
+                "boxes": _box_rows()}
 
     @app.get("/api/video/queue/{job_id}/prompt")
     def api_video_queue_prompt(job_id: str):
@@ -6528,7 +6850,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         from prompt_factory import instances as _inst
 
         lanes = {i["id"]: i["name"] for i in _inst.load(cfg())} if _scope.is_owner() else {}
-        out.update(meta=meta, lanes=lanes, multi=len(lanes) > 1)
+        out.update(meta=meta, lanes=lanes, multi=len(lanes) > 1, boxes=_box_rows())
         return out
 
     @app.post("/api/video/queue/{job_id}/remove")
@@ -7450,16 +7772,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
         dispatcher sends each box its own. Fuzzy pairs keep their score so the
         UI can show what was guessed.
         """
-        from prompt_factory import instances as _inst
-        from prompt_factory.remote import identity as _ident
-        from prompt_factory.remote import parity as _par
-
         want = [t.strip() for t in types.split(",") if t.strip()]
-        live = {i["id"]: _par.box_models(i["url"])
-                for i in _inst.load(cfg()) if i.get("enabled") and i.get("url")}
+        live = _box_models_now(fresh=True)
         out = {}
         for mtype in want:
-            out[mtype] = _ident.match_names({b: live[b].get(mtype, []) for b in live})
+            out[mtype] = _match_boxes(live, mtype)
+            if mtype == "checkpoints":
+                # Krea 2 files sit in another folder than checkpoints. They join
+                # the list when the CivitAI box shares the work.
+                paid = {i["id"] for i in _inst_all() if i.get("paid")}
+                more = _match_boxes(live, "diffusion_models")["matched"]
+                have = {e["key"] for e in out[mtype]["matched"]}
+                out[mtype]["matched"] += [e for e in more if paid & set(e["per_box"]) and e["key"] not in have]
         return {"boxes": list(live), "types": out}
 
     @app.post("/api/instances/matched/pair")
@@ -7486,7 +7810,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
         boxes = {}
         for inst in _inst.load(cfg()):
-            if inst.get("enabled") and inst.get("url"):
+            if inst.get("enabled") and inst.get("url") and not inst.get("paid"):
                 boxes[inst["id"]] = _par.box_models(inst["url"])
         return _par.compare(boxes)
 
@@ -10272,4 +10596,13 @@ def run_server(host: str = "127.0.0.1", port: int = 7860, config_path: str | Non
     import uvicorn
 
     app = create_app(config_path)
+    try:
+        # CivitAI as a render box: added once, switched off until you tick it.
+        from prompt_factory.civitai_box import keeper
+        from prompt_factory.config import DEFAULT_CONFIG, load_config
+
+        keeper.add_once(load_config(config_path), config_path or DEFAULT_CONFIG)
+        keeper.watch(lambda: load_config(config_path), config_path)
+    except Exception as e:  # noqa: BLE001
+        print("CivitAI box:", e)
     uvicorn.run(app, host=host, port=port)

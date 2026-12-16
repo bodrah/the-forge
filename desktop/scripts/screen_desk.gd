@@ -101,6 +101,10 @@ var _sess_seen := -1
 var _push: Node
 var _push_queue_wait := false
 var _push_pic_wait := false
+var _push_pic_again := false
+var _lanes: Array = []                 # the progress boards of the boxes that are on
+var _lanes_at := -LANES_MS
+var _found_at := -LANES_MS             # when a board last named a new picture
 var _gallery_stale := false
 var _job_route := 0  # 1 = server has /api/video/queue/job/<id>, -1 = it does not
 var _job_full_busy := false
@@ -110,6 +114,7 @@ var _loading_box: Control
 var _loading_text: Label
 var _loading_bar: ProgressBar
 var _seen_pics: Dictionary = {}
+var _born := Time.get_unix_time_from_system() - 120.0     # the clocks of two PCs differ a little
 var _pics_primed := false
 var _confirm: ConfirmationDialog
 var _confirm_ok := false
@@ -779,19 +784,69 @@ func _on_push_queue() -> void:
 		_list_force = true             # the next look at Queue / Jail reads it fresh
 
 
-## A picture was saved: the gallery reads now if it is open, else when opened.
+## A picture was saved. A short gallery list is read again now if it is open,
+## else when opened. A long one is never read for one picture: the progress
+## boards of the boxes say which picture it is.
 func _on_push_picture() -> void:
+	var told := Time.get_ticks_msec()
 	if _push_pic_wait:
+		_push_pic_again = true
 		return
 	_push_pic_wait = true
-	await get_tree().create_timer(0.8).timeout
+	_push_pic_again = true
+	while _push_pic_again:
+		_push_pic_again = false
+		await get_tree().create_timer(0.8).timeout
+		if not is_inside_tree() or gallery_panel == null:
+			return
+		if not gallery_panel.big_list():
+			if _current == "gallery" and bool(gallery_panel.loaded):
+				gallery_panel.reload()
+			else:
+				_gallery_stale = true
+		elif await _read_boards() == 0 and _found_at < told - 2500:
+			gallery_panel.missed_one()      # the usual poll did not name it either
+		told = Time.get_ticks_msec()
 	_push_pic_wait = false
-	if not is_inside_tree() or gallery_panel == null:
-		return
-	if _current == "gallery" and bool(gallery_panel.loaded):
-		gallery_panel.reload()
-	else:
-		_gallery_stale = true
+
+
+const LANES_MS := 60000
+
+## Read the board of every box that is on. Returns how many new pictures they
+## named.
+func _read_boards() -> int:
+	if Time.get_ticks_msec() - _lanes_at >= LANES_MS:
+		_lanes_at = Time.get_ticks_msec()
+		var res: Dictionary = await ForgeApi.request("GET", "/api/instances", null, false, 15.0)
+		if not is_inside_tree():
+			return 0
+		if res.ok:
+			_lanes = lanes_of(res.json)
+	var found := 0
+	for lane in [""] + _lanes:
+		var url := "/api/gen/progress" + ("?instance=" + str(lane).uri_encode() if lane != "" else "")
+		var board: Dictionary = await ForgeApi.request("GET", url, null, false, 15.0)
+		if not is_inside_tree():
+			return found
+		if board.ok:
+			found += _note_pictures(board.json, true)
+	return found
+
+
+## The boards of the boxes that are on. A box that makes several pictures at
+## once has one board for each: "civitai", "civitai#2", "civitai#3" ...
+static func lanes_of(payload: Dictionary) -> Array:
+	var out: Array = []
+	for row in payload.get("instances", []):
+		if typeof(row) != TYPE_DICTIONARY or typeof(row.get("state")) != TYPE_DICTIONARY:
+			continue
+		var id := str(row.get("id", ""))
+		if id == "" or not bool(row["state"].get("on", false)):
+			continue
+		out.append(id)
+		for n in range(2, int(row["state"].get("slots", 1)) + 1):
+			out.append("%s#%d" % [id, n])
+	return out
 
 
 ## The queue session: its start time drives the Queue tab's overall timer, and
@@ -930,6 +985,7 @@ static func cut_page(full: Dictionary, statuses: PackedStringArray, offset: int,
 		"meta": full.get("meta", {}),
 		"lanes": full.get("lanes", {}),
 		"multi": full.get("multi", false),
+		"boxes": full.get("boxes", []),
 	}
 
 
@@ -1144,6 +1200,8 @@ func _open_page(id: String) -> void:
 		if _gallery_stale and bool(gallery_panel.loaded):
 			_gallery_stale = false         # a picture was saved while you were away
 			gallery_panel.reload()
+		else:
+			gallery_panel.catch_up()
 		gallery_panel.start_auto_refresh()
 	elif id == "queue" or id == "jail":
 		var ready_now := _queue_loaded if id == "queue" else _jail_loaded
@@ -1286,10 +1344,13 @@ func _note_finished(jobs: Array) -> void:
 			_seen_done[id] = true
 
 
-func _note_pictures(payload: Dictionary) -> void:
+## `named` = this board was read because a picture was saved. A board also lists
+## old pictures: only those made since the app started can be new.
+## Returns how many new pictures there were.
+func _note_pictures(payload: Dictionary, named := false) -> int:
 	var images = payload.get("finished_images", [])
 	if typeof(images) != TYPE_ARRAY:
-		return
+		return 0
 	var fresh: Array = []
 	for entry in images:
 		if typeof(entry) != TYPE_DICTIONARY:
@@ -1302,15 +1363,19 @@ func _note_pictures(payload: Dictionary) -> void:
 		if _seen_pics.has(key):
 			continue
 		_seen_pics[key] = true
-		if _pics_primed:
+		var stamp := str(row.get("v", ""))
+		if (_pics_primed or named) and (stamp.length() < 16 or stamp.to_float() / 1.0e9 > _born):
 			fresh.append(row)
-	if not _pics_primed:
+	if not _pics_primed and not named:
 		_pics_primed = true
-		return
+		return 0
 	var show_now: bool = _current == "gallery"
 	for row in fresh:
 		if gallery_panel and gallery_panel.has_method("note_finished_picture"):
 			gallery_panel.note_finished_picture(row, show_now)
+	if not fresh.is_empty():
+		_found_at = Time.get_ticks_msec()
+	return fresh.size()
 
 
 ## A short screen (big text size, or a small window): hide the big pictures of
