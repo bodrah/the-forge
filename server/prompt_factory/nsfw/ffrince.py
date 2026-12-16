@@ -299,6 +299,10 @@ def lora_base_family(path_or_name: str | None) -> str:
     n = (path_or_name or "").lower().replace("/", "\\")
     if not n:
         return "unknown"
+    from prompt_factory.civitai_box import added
+
+    if added.get("loras", path_or_name):
+        return "fluxkrea2"              # added with a CivitAI link: CivitAI said what it is for
     # Explicit folders first
     if "\\anima\\" in n or n.startswith("anima\\") or "/anima/" in n.replace("\\", "/"):
         return "anima"

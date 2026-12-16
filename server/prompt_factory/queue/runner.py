@@ -94,6 +94,8 @@ def _resolve_extra_loras(
     """Resolve dropdown LoRA names to AiExtra entries (DB or path heuristics)."""
     if not names:
         return []
+    from prompt_factory.civitai_box import added
+
     out: list[AiExtra] = []
     try:
         from prompt_factory.config import db_path as _db_path
@@ -116,7 +118,9 @@ def _resolve_extra_loras(
                 nm = f"{nm}::{_w}"  # not a weight — restore
         stem = Path(nm).stem
         hit = None
-        if conn is not None:
+        # A LoRA added with a CivitAI link keeps its exact name: a file here
+        # with a similar name is another LoRA.
+        if conn is not None and not added.get("loras", nm):
             hit = conn.execute(
                 """
                 SELECT name, rel_path, comfy_ref, default_weight, triggers

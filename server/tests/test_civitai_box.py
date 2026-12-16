@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient                               # noqa: 
 from PIL import Image, ImageFilter                                      # noqa: E402
 
 from prompt_factory import auth, box_state, shares, users               # noqa: E402
-from prompt_factory.civitai_box import api, book, graph, marks, server  # noqa: E402
+from prompt_factory.civitai_box import added, api, book, graph, marks, server      # noqa: E402
 from prompt_factory.web.app import create_app                           # noqa: E402
 
 MODEL = "example_krea2_fp8.safetensors"
@@ -31,16 +31,43 @@ ONLY_HERE = "krea2_only_here.safetensors"
 AIR = "urn:air:krea2:unet:civitai:1234567@7654321"
 AIR_LOAD = "urn:air:krea2:checkpoint:civitai:1234567@7654321"       # the name its computers load
 
+# What the fake CivitAI says about models: model id -> type, name, {version id: (base, file name, trigger words)}
+SHOP = {
+    500: ("Checkpoint", "Pretty Pony", {5002: ("Pony", "pp_xl.safetensors", []),
+                                        5001: ("Krea 2 Turbo", "prettyPony_v1.safetensors", [])}),
+    600: ("LORA", "Big Hat", {6001: ("Krea 2", "hat_pony_v1.0.safetensors", ["big hat", "brim"])}),
+    700: ("Checkpoint", "Other", {7001: ("Krea 2", MODEL, [])}),
+    800: ("VAE", "Colours", {8001: ("Krea 2", "v.safetensors", [])}),
+    900: ("Checkpoint", "Not For Use", {9001: ("Krea 2", "no.safetensors", [])}),
+    1234567: ("Checkpoint", "Example", {7654321: ("Krea 2", MODEL, [])}),
+}
+
+
+def shop_version(vid):
+    for mid, (kind, name, versions) in SHOP.items():
+        if vid in versions:
+            base, file, words = versions[vid]
+            air = f"urn:air:krea2:{'lora' if kind == 'LORA' else 'checkpoint'}:civitai:{mid}@{vid}"
+            return {"id": vid, "modelId": mid, "name": f"v{vid % 10}", "baseModel": base, "air": air,
+                    "trainedWords": words, "model": {"name": name, "type": kind},
+                    "files": [{"name": "vae.safetensors"}, {"name": file, "primary": True}]}
+
+
+_HELD: dict[int, socket.socket] = {}
+
 
 def port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port, and it stays mine until the server takes it."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    _HELD[s.getsockname()[1]] = s
+    return s.getsockname()[1]
 
 
 def serve(app, p):
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=p, log_level="error"))
-    threading.Thread(target=srv.run, daemon=True).start()
+    mine = _HELD.pop(p, None)
+    threading.Thread(target=srv.run, args=([mine] if mine else None,), daemon=True).start()
     end = time.time() + 10
     while not srv.started and time.time() < end:
         time.sleep(0.02)
@@ -87,6 +114,8 @@ class FakeCivitai:
                 self.ready_at = time.time() + self.load_secs
                 return {"id": "load", "status": "preparing"}
             if request.query_params.get("whatif") == "true":
+                if "@9001" in json.dumps(first):
+                    return JSONResponse({"detail": "Not For Use is not enabled for generation."}, 400)
                 poor = self.say == "poor"
                 return {"cost": {"total": 14}, "transactions": {"insufficientBuzz": poor}}
             if self.say == "402":
@@ -148,6 +177,17 @@ class FakeCivitai:
             size = f["in"]["width"], f["in"]["height"]
             return Response(noise(*size, blur=12 if f["say"] == "blurred" else 0), media_type="image/png")
 
+        @app.get("/api/v1/models/{mid}")
+        def model(mid: int):
+            if mid not in SHOP:
+                return JSONResponse({"error": "No model"}, 404)
+            return {"id": mid, "name": SHOP[mid][1], "type": SHOP[mid][0],
+                    "modelVersions": [{"id": v, "baseModel": r[0]} for v, r in SHOP[mid][2].items()]}
+
+        @app.get("/api/v1/model-versions/{vid}")
+        def version(vid: int):
+            return shop_version(vid) or JSONResponse({"error": "Model not found"}, 404)
+
         @app.get("/api/trpc/buzz.getBuzzAccount")
         def buzz():
             return {"result": {"data": {"json": {"blue": 295, "green": 8535, "yellow": 10574}}}}
@@ -196,6 +236,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(book, "BOOK", data / "book.json")
     monkeypatch.setattr(book, "_data", None)
     monkeypatch.setattr(book, "_index", {})
+    monkeypatch.setattr(added, "FILE", data / "added.json")
     from prompt_factory import model_roots as mr
     monkeypatch.setattr(mr, "model_roots", lambda *a, **k: [roots])
 
@@ -203,6 +244,8 @@ def rig(tmp_path, monkeypatch):
     civ = FakeCivitai(p_civ)
     monkeypatch.setattr(api, "BASE", civ.url)
     monkeypatch.setattr(api, "SITE", civ.url)
+    from prompt_factory.downloads import civitai as shop_client
+    monkeypatch.setattr(shop_client, "BASE", civ.url + "/api/v1")
     monkeypatch.setattr(api.time, "sleep", time.sleep)
 
     cfgfile = tmp_path / "config.yaml"
@@ -643,6 +686,164 @@ def test_the_box_is_off_until_it_is_ticked_and_is_never_the_default(rig):
     assert not c["paths"]["comfy_url"].endswith("/civitai")
 
 
+# ── models added with a link ──────────────────────────────────────────────
+PONY = "prettyPony_v1.safetensors"
+HAT = "hat_pony_v1.0.safetensors"
+
+
+def add(rig, link, code=200):
+    r = rig.web.post("/api/civitai/models", json={"link": link})
+    assert r.status_code == code, r.text
+    return r.json() if code == 200 else r.json()["detail"]
+
+
+@pytest.mark.parametrize("text, ids", [
+    ("https://civitai.com/models/500", (500, None)),
+    ("  https://civitai.com/models/500/pretty-pony?modelVersionId=5001 ", (500, 5001)),
+    ("civitai.red/models/500?foo=1&modelVersionId=5001#x", (500, 5001)),
+    ("https://www.civitai.com/models/500", (500, None)),
+    ("https://civitai.com/api/download/models/5001?type=Model&format=SafeTensor", (None, 5001)),
+    ("https://civitai.com/api/v1/model-versions/5001", (None, 5001)),
+    ("urn:air:krea2:checkpoint:civitai:500@5001", (500, 5001)), ("500@5001", (500, 5001)), ("500", (500, None)),
+    ("https://example.com/models/500", (None, None)), ("https://notcivitai.com/models/500", (None, None)),
+    ("a nice model", (None, None)), ("", (None, None)), (None, (None, None)),
+])
+def test_links(text, ids):
+    assert added.parse(text) == ids
+
+
+def test_a_model_added_by_link_makes_a_picture(rig):
+    out = add(rig, "https://civitai.com/models/500/pretty-pony")        # its newest version is not Krea 2
+    assert out["old"] is False and not rig.civ.orders and not rig.civ.loads
+    m = out["model"]
+    assert (m["kind"], m["name"], m["title"], m["buzz"]) == ("diffusion_models", PONY, "Pretty Pony v1", 14)
+    assert m["page"] == "https://civitai.com/models/500?modelVersionId=5001"
+    lst = rig.web.get("/api/generation?filter=all&instance=civitai").json()
+    assert set(lst["checkpoints"]) == {MODEL, PONY}
+    assert lst["arch_by_name"][PONY] == "krea2" and lst["friendly_names"][PONY] == "Pretty Pony v1"
+    assert PONY not in rig.web.get("/api/generation?filter=all&instance=local").json()["checkpoints"]
+
+    lora = add(rig, "urn:air:krea2:lora:civitai:600@6001")["model"]
+    assert (lora["kind"], lora["name"], lora["words"]) == ("loras", HAT, ["big hat", "brim"])
+    got = rig.web.get("/api/loras/local?profile=krea2&instance=civitai").json()["compatible"]
+    assert [(x["comfy_ref"], x["family"], x["triggers"]) for x in got] == [(HAT, "krea2", "big hat, brim")]
+
+    rig.box("civitai", on=True, mode="sfw")
+    ids = rig.put(1, instance="civitai", checkpoint=PONY, image_profile=None,
+                  lora_names=["hat_pony_v1.0::0.7"])             # the page sends the name without ".safetensors"
+    rig.go()
+    rig.wait(lambda: rig.jobs()[ids[0]]["status"] == "done")
+    step = rig.civ.orders[0]["steps"][0]["input"]
+    assert step["diffusionModel"] == "urn:air:krea2:checkpoint:civitai:500@5001"
+    assert step["loras"] == {"urn:air:krea2:lora:civitai:600@6001": 0.7}
+    assert len(rig.pics()) == 1 and not rig.local
+
+
+def test_the_same_model_is_not_added_twice(rig):
+    assert add(rig, "500@5001")["old"] is False
+    again = add(rig, "https://civitai.com/api/download/models/5001")
+    assert again["old"] is True and len(again["models"]) == 1
+    mine = add(rig, "https://civitai.com/models/1234567")               # this one is a file on this PC
+    assert mine["old"] is True and mine["model"]["name"] == MODEL and len(mine["models"]) == 1
+
+
+def test_a_file_name_that_is_taken_gets_a_new_name(rig):
+    m = add(rig, "https://civitai.com/models/700")["model"]
+    assert m["name"] == MODEL.replace(".safetensors", "_7001.safetensors")
+    names = rig.web.get("/api/generation?filter=krea2&instance=civitai").json()["checkpoints"]
+    assert sorted(names) == sorted([MODEL, m["name"]])
+
+
+@pytest.mark.parametrize("link, says", [
+    ("hello", "not a link"), ("https://civitai.com/models/12345", "does not have this model"),
+    ("500@5002", "for Pony"), ("https://civitai.com/models/800", "not a model or a LoRA"),
+    ("https://civitai.com/models/900", "not enabled for generation")])
+def test_what_cannot_be_added_says_why(rig, link, says):
+    assert says in add(rig, link, 400)
+    assert rig.web.get("/api/civitai/models").json() == {"models": []} and not rig.civ.orders
+
+
+def test_only_civitai_gets_a_job_with_an_added_model(rig):
+    """No other box has the file: the job waits, also while the CivitAI box is off."""
+    add(rig, "500@5001")
+    add(rig, "600@6001")
+    ids = rig.put(1, instance="auto", balance=True, checkpoint=PONY)
+    ids += rig.put(1, instance="auto", balance=True, lora_names=["hat_pony_v1.0::1"])
+    rig.go()
+    time.sleep(6)
+    assert not rig.local and all(rig.jobs()[i]["status"] == "queued" for i in ids)
+    r = rig.web.post("/api/civitai/models/remove", json={"kind": "loras", "name": HAT})
+    assert r.status_code == 409 and "1 waiting" in r.json()["detail"]
+    rig.box("civitai", on=True)
+    rig.wait(lambda: all(rig.jobs()[i]["status"] == "done" for i in ids))
+    assert len(rig.civ.orders) == 2 and not rig.local
+    assert rig.web.post("/api/civitai/models/remove", json={"kind": "loras", "name": HAT}).status_code == 200
+    assert [m["name"] for m in rig.web.get("/api/civitai/models").json()["models"]] == [PONY]
+    assert not rig.web.get("/api/loras/local?profile=krea2&instance=civitai").json()["compatible"]
+
+
+def test_a_hidden_picture_of_an_added_model_is_an_error(rig):
+    """This PC cannot make it either, so it must not wait here for ever."""
+    rig.civ.say = "hidden"
+    add(rig, "500@5001")
+    rig.box("civitai", on=True, slots=1)
+    ids = rig.put(1, instance="auto", balance=True, checkpoint=PONY)
+    rig.go()
+    rig.wait(lambda: rig.jobs()[ids[0]]["status"] == "error")
+    assert "does not have the model" in rig.jobs()[ids[0]]["error"]
+    time.sleep(3)
+    assert len(rig.civ.orders) == 1 and not rig.local and rig.state()["on"]
+
+
+def test_an_import_file_can_use_an_added_model(rig):
+    add(rig, "500@5001")
+    add(rig, "600@6001")
+    rig.box("civitai", on=True)
+    job = {"prompt": "a green pear", "checkpoint": PONY, "size": "256x256", "steps": 8, "box": "civitai",
+           "loras": [{"name": HAT, "weight": 0.5}]}
+    out = rig.web.post("/api/quickgen/import?hold=1", json=[job]).json()
+    rig.go()
+    rig.wait(lambda: rig.jobs()[out["results"][0]["job_ids"][0]]["status"] == "done")
+    step = rig.civ.orders[0]["steps"][0]["input"]
+    assert step["diffusionModel"].endswith("@5001") and list(step["loras"].values()) == [0.5]
+
+
+def test_a_new_file_shows_up_without_a_restart(rig, monkeypatch):
+    asked = []
+
+    def ask(sha):
+        asked.append(sha)
+        return {"air": "urn:air:krea2:checkpoint:civitai:1@2", "name": "", "base": "", "why": "", "at": time.time()}
+
+    monkeypatch.setattr(book, "ask", ask)
+    roots = rig.tmp / "models"
+    cfg = {"paths": {"models_root": str(roots), "model_roots": [str(roots)]}}
+    old = (time.time() - 60,) * 2
+    for f in roots.rglob("*.safetensors"):
+        os.utime(f, old)
+    book.learn(cfg)
+    asked.clear()
+    new = roots / "diffusion_models" / "krea2_brand_new.safetensors"
+    new.write_bytes(b"new")
+    assert book.learn(cfg)["later"] == 1 and not asked                  # it may still be copied
+    os.utime(new, old)
+    assert book.learn(cfg)["found"] == 1 and len(asked) == 1
+    assert new.name in book.names("diffusion_models", cfg)
+    at = book.BOOK.stat().st_mtime_ns
+    assert book.learn(cfg)["found"] == 0 and len(asked) == 1 and book.BOOK.stat().st_mtime_ns == at
+
+    # the other program (the Forge) sees it as soon as the box program saved it
+    two = roots / "diffusion_models" / "krea2_second.safetensors"
+    two.write_bytes(b"two")
+    sha = hashlib.sha256(b"two").hexdigest()
+    d = json.loads(book.BOOK.read_text(encoding="utf-8"))
+    d["files"][book._file_key(two)] = sha
+    d["air"][sha] = ask(sha)
+    book.BOOK.write_text(json.dumps(d), encoding="utf-8")
+    os.utime(book.BOOK, (time.time() + 5,) * 2)
+    assert two.name in book.names("diffusion_models", cfg)
+
+
 def test_buzz_balance(rig):
     assert rig.web.get("/api/civitai/buzz").json() == {"blue": 295, "green": 8535, "yellow": 10574}
 
@@ -654,6 +855,9 @@ def test_only_the_owner_may_switch_or_see_it(rig):
     assert g.post("/api/auth/login", json={"username": "alice", "password": "guest-pass-123"}).status_code == 200
     assert g.get("/api/civitai/buzz").status_code == 403
     assert g.post("/api/instances/civitai/set", json={"on": True}).status_code == 403
+    assert g.get("/api/civitai/models").status_code == 403
+    assert g.post("/api/civitai/models", json={"link": "500"}).status_code == 403
+    assert g.post("/api/civitai/models/remove", json={"kind": "loras", "name": "x"}).status_code == 403
     assert "civitai" not in json.dumps(g.get("/api/instances").json()).lower()
     assert not g.get("/api/video/queue").json().get("boxes")
 

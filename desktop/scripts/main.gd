@@ -507,6 +507,25 @@ func _exercise_ui(desk) -> String:
 	var one_id: Array = desk.conjure._queued_ids({"job_id": "only"})
 	if one_id != ["only"]:
 		return "queue next one id %s" % str(one_id)
+	var conj = desk.conjure
+	conj._fill_boxes({"instances": [{"id": "local", "name": "PC"}, {"id": "civitai", "name": "CivitAI", "paid": true}]})
+	conj._filling = true   # only the button: no new lists from the server here
+	conj.boxes.select(0)
+	conj.boxes.item_selected.emit(0)
+	if conj.add_model_btn.visible:
+		return "add model shows on a normal box"
+	conj.boxes.select(1)
+	conj.boxes.item_selected.emit(1)
+	if not conj.add_model_btn.visible:
+		return "add model does not show on the CivitAI box"
+	conj._filling = false
+	var civ = preload("res://scripts/civitai_models.gd").new()
+	desk.add_child(civ)
+	var civ_err: String = civ.self_test()
+	civ.queue_free()
+	if civ_err != "":
+		return civ_err
+	conj._fill_boxes({})
 	var nav: Array = desk._buttons.keys()
 	if nav != ["snake", "storyboard", "img2img", "conjure", "queue", "gallery", "shared", "jail", "grow", "vision", "repair", "ltx", "t2v", "settings"]:
 		return "nav order %s" % str(nav)

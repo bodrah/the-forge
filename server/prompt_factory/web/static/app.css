@@ -497,6 +497,20 @@ button.danger:disabled { opacity: 0.4; cursor: not-allowed; }
   box-shadow: 0 16px 48px rgba(0,0,0,0.45);
 }
 .pf-modal-card h3 { margin: 0 0 0.4rem; }
+
+/* CivitAI models added with a link */
+.civ-form { display: flex; gap: 0.5rem; margin: 0.6rem 0; }
+.civ-form input { flex: 1; min-width: 0; }
+.civ-err { color: var(--danger); margin: 0 0 0.6rem; overflow-wrap: anywhere; }
+.civ-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.5rem; }
+.civ-item {
+  display: flex; align-items: flex-start; gap: 0.5rem; min-width: 0;
+  border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.6rem;
+}
+.civ-item a { color: var(--text); }
+.civ-item > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.civ-item small { display: block; color: var(--muted); }
+.civ-foot { display: flex; justify-content: flex-end; margin-top: 0.75rem; }
 .preflight-list {
   list-style: none; padding: 0; margin: 0.6rem 0;
 }
@@ -619,6 +633,11 @@ select option:disabled, select.greyed option:disabled { color: #666; }
   color: var(--text);
   border-color: var(--border);
   background: var(--panel);
+}
+/* On a phone the bar slides and nothing is wider than the screen. Else the windows open far off to the side. */
+@media (max-width: 900px) {
+  .tabs { overflow-x: auto; }
+  .row > label { max-width: 100%; }
 }
 main { padding: 1rem 1.25rem 3rem; max-width: 1400px; margin: 0 auto; }
 .tab { display: none; }

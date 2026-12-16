@@ -104,6 +104,7 @@ class Box:
         self.lock = threading.Lock()
         self.loader = Loader()
         self.good_way: dict[str, str] = {}      # model -> the way that gave a picture
+        self.look = threading.Event()           # somebody says there is a new file
 
     def cfg(self) -> dict[str, Any]:
         from prompt_factory.config import load_config
@@ -352,6 +353,12 @@ def create_app(cfg_path: str | None = None, port: int = PORT) -> FastAPI:
     def queue_post():
         return {}
 
+    @app.post(PREFIX + "/look")
+    def look():
+        """A download is done: look for new files now, not at the next round."""
+        box.look.set()
+        return {}
+
     @app.post(PREFIX + "/free")
     def free():
         return {}
@@ -431,10 +438,14 @@ def main() -> None:
     box: Box = app.state.box
 
     def learn() -> None:
-        try:
-            book.learn(box.cfg())
-        except Exception as e:  # noqa: BLE001
-            print("name book:", e, flush=True)
+        while True:
+            later = 0
+            try:
+                later = book.learn(box.cfg())["later"]
+            except Exception as e:  # noqa: BLE001
+                print("name book:", e, flush=True)
+            box.look.wait(book.STILL + 5 if later else 300)
+            box.look.clear()
 
     def look_after() -> None:
         n = 0

@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="apple-touch-icon" href="/static/img/pwa/icon-180.png" />
   <link rel="icon" type="image/png" href="/static/img/favicon.png" />
-  <link rel="stylesheet" href="/static/app.css?v=20261216-civitai" />
+  <link rel="stylesheet" href="/static/app.css?v=20261216-addlink" />
   <link rel="stylesheet" href="/static/theme.css?v=20261028-1" />
   <link rel="stylesheet" href="/static/qgviews.css?v=20261119-jail1" />
   <link rel="stylesheet" href="/static/multiuser.css?v=20261027-3" />
@@ -307,6 +307,20 @@
         <label class="chk"><input id="qgCkptShowAll" type="checkbox" /> Show all</label>
         <label class="chk" hidden style="display:none" title="(hidden: the box tabs replace this tick) Split the batch across every render box that has the model — matched by name, best guess. Each box is sent its own real file name at render time."><input id="qgBalanced" type="checkbox" /> ⚖ Load balance</label>
         <button type="button" id="qgCkptRefresh">Refresh</button>
+        <button type="button" id="qgCivAdd" hidden>➕ Add model</button>
+      </div>
+      <div id="civModels" class="pf-modal hidden" role="dialog" aria-modal="true" aria-label="CivitAI models">
+        <div class="pf-modal-card">
+          <h3>CivitAI models</h3>
+          <form id="civForm" class="civ-form">
+            <input id="civLink" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                   aria-label="CivitAI link" placeholder="https://civitai.com/models/…" />
+            <button type="submit" id="civAdd" class="primary">Add</button>
+          </form>
+          <p id="civErr" class="civ-err" role="alert" hidden></p>
+          <div id="civList" class="civ-list"></div>
+          <div class="civ-foot"><button type="button" id="civClose">Close</button></div>
+        </div>
       </div>
       <p class="hint" id="qgCkptHint"></p>
       <div class="row gen-params" style="align-items:flex-end;flex-wrap:wrap">
@@ -1913,7 +1927,7 @@
     <button type="button" data-act="remove">Remove from preview</button>
     <button type="button" data-act="delete" class="ctx-danger">Destroy file…</button>
   </div>
-  <script src="/static/app.js?v=20261216-civitai"></script>
+  <script src="/static/app.js?v=20261216-addlink"></script>
   <script src="/static/multiuser.js?v=20261027-2"></script>
   <script src="/static/storage.js?v=1"></script>
   <script src="/static/update.js?v=1"></script>

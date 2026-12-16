@@ -229,8 +229,11 @@ stops; waiting pictures stay in the queue).
 CivitAI can make pictures for you on its own computers. You pay with **Buzz**, the money of
 the CivitAI site. This needs the CivitAI key (step 2), and the key must be allowed to make pictures.
 
-1. Put a **Krea 2** model on this PC (step 3). Only Krea 2 models work, and CivitAI must have
-   the same file. The Forge finds the right model by the file's content, so the file name does not matter.
+1. Pick your models. Only **Krea 2** models and LoRAs work. There are two ways:
+   - **With a link, no download:** open **Quick Conjure**, pick the box **CivitAI**, click **Add model**,
+     paste the link of the model's CivitAI page, click **Add**. It is in the list at once.
+   - **With a file:** put the model on this PC (step 3). CivitAI must have the same file. The Forge finds
+     the right model by the file's content, so the file name does not matter.
 2. Open **Queue**. Next to **This PC** there is now **CivitAI**. It is off. Tick it to switch it on.
 3. Pick **SFW** (pays with blue and green Buzz; CivitAI hides a picture that it rates as adult, and
    you still pay for it) or **NSFW** (pays with yellow Buzz). Pick how many jobs run at once.

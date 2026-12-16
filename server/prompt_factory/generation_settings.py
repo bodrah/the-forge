@@ -127,6 +127,11 @@ def detect_arch(cfg: dict, name: str) -> str | None:
     if pinned:
         return pinned
     p = _find_checkpoint_file(cfg, name)
+    if p is None:
+        from prompt_factory.civitai_box import added
+
+        if added.get("diffusion_models", name):
+            return "krea2"      # added with a CivitAI link: no file here to read
     if p is None or p.suffix.lower() != ".safetensors":
         return None  # gguf/unet etc. — caller falls back to the name heuristic
     try:

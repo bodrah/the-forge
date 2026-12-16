@@ -26,6 +26,7 @@ BOOK = ROOT / "data" / "civitai_book.json"
 SITE = "https://civitai.com/api/v1"
 EXT = (".safetensors", ".ckpt", ".pt", ".gguf", ".sft")
 ASK_AGAIN = 7 * 86400          # a file CivitAI did not have is asked for again after a week
+STILL = 20                     # a file that changed less than this many seconds ago may still be copied
 
 # ComfyUI model folder names, per kind of loader.
 FOLDERS = {
@@ -64,7 +65,7 @@ _index_at = 0.0
 
 def _load() -> dict[str, Any]:
     """The book. Read again when the other program (the Forge or the box) changed it."""
-    global _data, _read_at
+    global _data, _read_at, _index_at
     with _LOCK:
         try:
             changed = BOOK.stat().st_mtime_ns
@@ -75,6 +76,8 @@ def _load() -> dict[str, Any]:
                 _data = json.loads(BOOK.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 _data = {}
+            if _read_at:
+                _index_at = 0.0         # it learned a new file: look at the folders again too
             _data.setdefault("files", {})
             _data.setdefault("air", {})
             for sha, (air, name) in STAND_IN.items():
@@ -211,8 +214,17 @@ def look_up(p: Path) -> dict[str, Any]:
     return got
 
 
+def _added(kind: str, name: str) -> dict[str, Any] | None:
+    from prompt_factory.civitai_box import added
+
+    return added.get(kind, name)
+
+
 def entry(kind: str, name: str, cfg: dict | None = None) -> dict[str, Any] | None:
     """The saved answer for a name. None = not looked up yet. Never waits."""
+    row = _added(kind, name)
+    if row:
+        return row
     p = find(kind, name, cfg)
     if p is None:
         return {"air": "", "why": "this file is not on this PC"}
@@ -227,6 +239,9 @@ def air_for(kind: str, name: str, cfg: dict | None = None) -> str:
     """
     if str(name).startswith("urn:air:"):
         return str(name)
+    row = _added(kind, name)
+    if row:
+        return row["air"]
     p = find(kind, name, cfg)
     if p is None:
         raise LookupError(f"'{name}' is not on this PC, so I cannot tell which model CivitAI must use")
@@ -237,10 +252,15 @@ def air_for(kind: str, name: str, cfg: dict | None = None) -> str:
 
 
 def names(kind: str, cfg: dict | None = None) -> list[str]:
-    """The names of my Krea 2 files CivitAI can use — what the box lists to the Forge."""
+    """What the box lists to the Forge: my Krea 2 files CivitAI can use, and what was added by link."""
+    from prompt_factory.civitai_box import added
+
     air = _load()["air"]
-    out = []
+    out = list(added.rows().get(kind) or {})
+    here = {norm(n).rsplit("/", 1)[-1] for n in out}
     for n, p in files(cfg).get(kind, {}).items():
+        if norm(n).rsplit("/", 1)[-1] in here:
+            continue
         sha = known_sha(p)
         if sha and ":krea2:" in str((air.get(sha) or {}).get("air") or "").lower():
             out.append(n)
@@ -267,7 +287,8 @@ def learn(cfg: dict | None = None, log: Callable[[str], None] = lambda m: print(
     """
     from prompt_factory.generation_settings import _is_krea2
 
-    n = {"known": 0, "found": 0, "missing": 0, "failed": 0}
+    n = {"known": 0, "found": 0, "missing": 0, "failed": 0, "later": 0}
+    before = len(_load()["files"])
     table = files(cfg, fresh=True)
     todo = [("diffusion_models", k, p) for k, p in table["diffusion_models"].items() if _is_krea2(k, cfg)]
     todo += [(kind, k, p) for kind in ("vae", "clip", "loras") for k, p in table[kind].items()
@@ -283,6 +304,12 @@ def learn(cfg: dict | None = None, log: Callable[[str], None] = lambda m: print(
                 _load()["files"].setdefault(_file_key(p), known_sha(p))
             continue
         try:
+            if 0 <= time.time() - p.stat().st_mtime < STILL:
+                n["later"] += 1
+                continue
+        except OSError:
+            continue                    # it is gone again
+        try:
             got = look_up(p)
             n["found" if got.get("air") else "missing"] += 1
             log(f"{kind}: {name} -> {got.get('air') or got.get('why')}")
@@ -290,7 +317,8 @@ def learn(cfg: dict | None = None, log: Callable[[str], None] = lambda m: print(
             n["failed"] += 1
             log(f"{kind}: {name} -> could not look it up: {e}")
         time.sleep(0.3)
-    _save()
+    if n["found"] or n["missing"] or len(_load()["files"]) != before:
+        _save()                         # a save tells the Forge to look again: only when there is news
     return n
 
 

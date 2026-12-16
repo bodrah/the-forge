@@ -4,6 +4,7 @@ const Art = preload("res://scripts/forge_art.gd")
 const Profiles = preload("res://scripts/forge_profiles.gd")
 const ImportFile = preload("res://scripts/qg_import.gd")
 const Thumbs = preload("res://scripts/thumb_grid.gd")
+const CivitaiModels = preload("res://scripts/civitai_models.gd")
 
 # Same list as the web page (SwarmUI's aspect presets at ~1 MP).
 const PRESETS := [
@@ -40,6 +41,8 @@ var prompt: TextEdit
 var negative: TextEdit
 var checkpoints: OptionButton
 var boxes: OptionButton
+var add_model_btn: Button
+var civitai_win: Window
 var preset: OptionButton
 var width_spin: SpinBox
 var height_spin: SpinBox
@@ -122,6 +125,7 @@ func _ready() -> void:
 	boxes = OptionButton.new()
 	boxes.custom_minimum_size = Vector2(180, 0)
 	boxes.item_selected.connect(func(_i):
+		_paint_add_model()
 		if not _filling:
 			_reload_lists()
 	)
@@ -133,6 +137,11 @@ func _ready() -> void:
 	# back its saved copy, and a new LoRA did not show until much later.
 	refresh.pressed.connect(func(): _reload_lists(true))
 	row1.add_child(refresh)
+	add_model_btn = Button.new()
+	add_model_btn.text = "Add model"
+	add_model_btn.visible = false
+	add_model_btn.pressed.connect(_open_civitai_models)
+	row1.add_child(add_model_btn)
 
 	# Wraps onto a new line when space is short (big text size, small window).
 	var row2 := HFlowContainer.new()
@@ -557,6 +566,21 @@ func _fill_boxes(payload: Dictionary) -> void:
 			pick = i
 	boxes.select(pick)
 	_filling = false
+	_paint_add_model()
+
+
+## "Add model" is for the CivitAI box only: the others use files.
+func _paint_add_model() -> void:
+	var id := _instance_id()
+	add_model_btn.visible = _instances.any(func(i): return str(i.get("id", "")) == id and bool(i.get("paid", false)))
+
+
+func _open_civitai_models() -> void:
+	if civitai_win == null:
+		civitai_win = CivitaiModels.new()
+		civitai_win.changed.connect(func(): _reload_lists(true))
+		add_child(civitai_win)
+	civitai_win.open()
 
 
 func _load_checkpoints(fresh := false) -> void:

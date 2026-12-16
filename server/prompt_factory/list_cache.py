@@ -136,6 +136,18 @@ class ListCache:
             pass
         return n
 
+    def drop_where(self, which: Callable[[str], bool]) -> None:
+        """Forget the saved copies whose key fits (memory and disk)."""
+        with self._lock:
+            for k in [k for k in self._mem if which(k)]:
+                del self._mem[k]
+        for f in self.dir.glob("*.json"):
+            try:
+                if which(str(json.loads(f.read_text(encoding="utf-8")).get("key", ""))):
+                    f.unlink()
+            except Exception:
+                pass
+
     def stale(self, prefix: str = "") -> int:
         """Mark saved copies old (they still answer at once, and re-read on the next request)."""
         n = 0

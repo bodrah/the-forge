@@ -21,6 +21,17 @@ ROW = {"id": BOX_ID, "name": "CivitAI", "url": URL, "gpu": "CivitAI", "features"
        "enabled": True, "paid": True}
 
 
+def look_again() -> None:
+    """A new model file is here: tell the box program. Never waits, never fails."""
+    def tell() -> None:
+        try:
+            requests.post(URL + "/look", timeout=3)
+        except requests.RequestException:
+            pass                        # it does not run; it looks by itself when it starts
+
+    threading.Thread(target=tell, daemon=True, name="civitai-look").start()
+
+
 def add_once(cfg: dict[str, Any], cfg_path: str | Path) -> bool:
     """Put the box in the list the first time. If the owner deletes it later, it stays deleted."""
     from prompt_factory import instances

@@ -1,9 +1,11 @@
 package org.theforge.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -14,9 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -102,6 +107,7 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
     var boxes by remember { mutableStateOf<List<ForgeInstance>>(emptyList()) }
     var loraList by remember { mutableStateOf<LoraList?>(null) }
     var showLoras by remember { mutableStateOf(false) }
+    var showCivitai by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -340,6 +346,12 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
                     options = modelNames.map { it to it },
                     enabled = !sending && modelNames.isNotEmpty(),
                 ) { checkpoint = it }
+                // The CivitAI box takes models by link: no file is needed.
+                if (boxes.any { it.id == instanceId && it.paid } && !sharedLine) {
+                    TextButton(onClick = { showCivitai = true }, enabled = !sending, modifier = Modifier.align(Alignment.End)) {
+                        Text("Add model")
+                    }
+                }
                 if (sharedLine && matchedLoaded && modelNames.isEmpty()) {
                     Text(
                         "No model exists on every box. Pick one box tab to queue to that box.",
@@ -561,6 +573,12 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
             onClose = { showLoras = false },
         )
     }
+    if (showCivitai) {
+        CivitaiModelsDialog(
+            onChanged = { scope.launch { loadLists(); loadLoras() } },
+            onClose = { showCivitai = false },
+        )
+    }
 }
 
 /** Search the LoRAs the box can load. The ones that do not fit the chosen model are marked, not hidden. */
@@ -614,6 +632,89 @@ private fun LoraDialog(
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+/** Models on CivitAI, added with a link: no download. Only for the CivitAI box. */
+@Composable
+private fun CivitaiModelsDialog(onChanged: () -> Unit, onClose: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var rows by remember { mutableStateOf<List<CivitaiModel>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pages = LocalUriHandler.current
+
+    fun run(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try { work() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = (e as? ForgeError)?.friendly ?: e.message }
+            finally { busy = false }
+        }
+    }
+    fun add() {
+        if (link.isBlank()) return
+        run {
+            val (now, old) = ForgeApi.addCivitaiModel(link.trim())
+            rows = now
+            link = ""
+            if (old != null) error = "Already in the list: $old"
+            onChanged()
+        }
+    }
+    LaunchedEffect(Unit) { run { rows = ForgeApi.civitaiModels() } }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("CivitAI models") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = link, onValueChange = { link = it }, singleLine = true, enabled = !busy,
+                    placeholder = { Text("https://civitai.com/models/…", maxLines = 1) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { defaultKeyboardAction(ImeAction.Done); add() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    items(rows, key = { it.kind + "/" + it.name }) { m ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                Modifier.weight(1f).clickable(enabled = m.page.startsWith("https://civitai.com/")) {
+                                    runCatching { pages.openUri(m.page) }
+                                },
+                            ) {
+                                Text(m.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    (listOf(if (m.kind == "loras") "LoRA" else "Model") + m.words.joinToString(", "))
+                                        .filter { it.isNotBlank() }.joinToString(" · "),
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = { run { rows = ForgeApi.removeCivitaiModel(m); onChanged() } },
+                                enabled = !busy,
+                            ) { Icon(Icons.Default.Close, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { add() }, enabled = !busy && link.isNotBlank()) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
     )
 }
 

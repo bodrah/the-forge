@@ -9086,8 +9086,10 @@ async function loadQuickGen() {
     const ck = $("#qgCkpt") && $("#qgCkpt").value;
     if (set !== "1" && ck) qgApplyFamilySampling((window.__archByName || {})[ck] || inferProfileFromModel(ck));
   });
+  const view = _qgView;
   try {
     const data = await apiCached("/api/generation?filter=all" + instQS("quickgen"), () => loadQuickGen(), true);
+    if (view !== _qgView) return;       // you went to another tab meanwhile: that tab loads its own list
     const friendly = data.friendly_names || {};
     window.__archByName = data.arch_by_name || window.__archByName || {};
     const list = data.checkpoints || [];
@@ -10966,6 +10968,7 @@ function qgSetView(id) {
 }
 
 function qgPaintBoxViews() {
+  qgPaintCivAdd();
   const el = $("#qgBoxViews");
   if (!el) return;
   const lanes = Object.entries(_vqLanes || {});
@@ -15115,6 +15118,71 @@ async function loadMatchedModels(force) {
   }
 }
 
+/* Models on CivitAI, added with a link: no download. The button shows on the CivitAI tab only. */
+function qgPaintCivAdd() {
+  const b = $("#qgCivAdd");
+  const boxes = [...((_instAll && _instAll.instances) || []), ...((_vqData && _vqData.boxes) || [])];
+  if (b) b.hidden = !(_qgView && boxes.some((i) => i.id === _qgView && i.paid));
+}
+
+function civPaint(models) {
+  const el = $("#civList");
+  el.innerHTML = (models || []).map((m, i) => `<div class="civ-item"><div>
+      <a href="${escapeHtml(m.page)}" target="_blank" rel="noopener noreferrer">${escapeHtml(m.title)}</a>
+      <small>${m.kind === "loras" ? "LoRA" : "Model"}</small>
+      ${(m.words || []).length ? `<small>${escapeHtml(m.words.join(", "))}</small>` : ""}</div>
+      <button type="button" class="danger" data-i="${i}" aria-label="Remove ${escapeHtml(m.title)}">✖</button></div>`).join("");
+  el.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => {
+      const m = models[Number(b.dataset.i)];
+      civSend(b, "/api/civitai/models/remove", { kind: m.kind, name: m.name }, () => "Removed: " + m.title);
+    };
+  });
+}
+
+function civSay(text) {
+  const p = $("#civErr");
+  p.textContent = text || "";
+  p.hidden = !text;
+}
+
+async function civSend(button, url, body, done) {
+  button.disabled = true;
+  civSay("");
+  try {
+    const r = await api(url, { method: "POST", body: JSON.stringify(body) });
+    civPaint(r.models);
+    skToast(done(r), "ok");
+    clearInstListCache();
+    loadQuickGen();
+    return true;
+  } catch (e) {
+    civSay(e.message);
+    return false;
+  } finally { button.disabled = false; }
+}
+
+if ($("#qgCivAdd")) {
+  const box = $("#civModels"), close = () => box.classList.add("hidden");
+  $("#qgCivAdd").onclick = async () => {
+    civSay("");
+    $("#civList").innerHTML = "";
+    box.classList.remove("hidden");
+    $("#civLink").focus();
+    try { civPaint((await api("/api/civitai/models")).models); } catch (e) { civSay(e.message); }
+  };
+  $("#civForm").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const link = $("#civLink").value.trim();
+    if (!link || $("#civAdd").disabled) return;
+    if (await civSend($("#civAdd"), "/api/civitai/models", { link },
+      (r) => (r.old ? "Already in the list: " : "Added: ") + r.model.title)) $("#civLink").value = "";
+  };
+  $("#civClose").onclick = close;
+  box.addEventListener("click", (ev) => { if (ev.target === box) close(); });
+  box.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(); });
+}
+
 function qgBalanceOn() {
   // The box tabs decide now (the tick itself is hidden): "All boxes" = the
   // shared line, where either box takes the next job; a box tab = pinned to
@@ -15133,6 +15201,7 @@ async function qgApplyBalanced() {
   }
   try {
     const d = await loadMatchedModels(true);
+    if (!qgBalanceOn()) return;         // you went to a box tab meanwhile: its list stays
     const entries = (d.types.checkpoints && d.types.checkpoints.matched) || [];
     _qgMatchedEntries = entries;
     const prev = sel.value;

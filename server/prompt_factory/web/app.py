@@ -930,6 +930,80 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 raise HTTPException(502, f"CivitAI did not say how much Buzz there is: {e}")
         return _buzz_cache["data"]
 
+    # Models added to the CivitAI box with a link (no download).
+    def _civitai_rows() -> list[dict]:
+        from prompt_factory.civitai_box import added as _added
+
+        rows = [{"kind": k, "name": n, **r} for k, t in _added.rows().items() for n, r in t.items()]
+        return sorted(rows, key=lambda r: -float(r.get("at") or 0))
+
+    def _civitai_lists_changed() -> None:
+        for pre in ("generation|", "loras|"):
+            for i in _inst_all():
+                if i.get("paid"):
+                    _LISTS.drop_where(lambda k, p=pre, b=i["id"]: k.startswith(p) and k.endswith("|" + b))
+        _box_lists["at"] = 0.0
+
+    def _uses_added(body: Any, kind: str, name: str) -> bool:
+        from prompt_factory.civitai_box import added as _added
+
+        row = _added.get(kind, name)
+        if kind == "loras":
+            names = [_split_weight(x)[0] for f in ("lora_names", "extra_lora_names") for x in getattr(body, f, None) or []]
+        else:
+            names = [getattr(body, "checkpoint", None)]
+        return any(_added.get(kind, n) is row for n in names if n)
+
+    @app.get("/api/civitai/models")
+    def api_civitai_models():
+        if not _scope.is_owner():
+            raise HTTPException(403, "only the owner can do this")
+        return {"models": _civitai_rows()}
+
+    @app.post("/api/civitai/models")
+    def api_civitai_models_add(body: dict):
+        """body: {"link": "https://civitai.com/models/..."}. Free."""
+        from prompt_factory import box_state as _bs
+        from prompt_factory.civitai_box import added as _added
+        from prompt_factory.civitai_box.api import Civitai, No, Stop
+        from prompt_factory.downloads import CivitaiClient
+        from prompt_factory.downloads import keys as _keys
+
+        if not _scope.is_owner():
+            raise HTTPException(403, "only the owner can do this")
+        key = _keys.get_civitai_key(cfg())[0]
+        if not key:
+            raise HTTPException(400, "there is no CivitAI key in The Vault")
+        box = next((i["id"] for i in _inst_all() if i.get("paid")), "civitai")
+        try:
+            kind, name, row, old = _added.add(
+                str(body.get("link") or ""), CivitaiClient(key), Civitai(key, tries=2), _bs.mode(box), cfg())
+        except _added.NotAdded as e:
+            raise HTTPException(400, str(e))
+        except (No, Stop) as e:
+            raise HTTPException(400, f"CivitAI says: {str(e).split('messages: ')[-1]}")
+        _civitai_lists_changed()
+        return {"ok": True, "old": old, "model": {"kind": kind, "name": name, **row}, "models": _civitai_rows()}
+
+    @app.post("/api/civitai/models/remove")
+    def api_civitai_models_remove(body: dict):
+        """body: {"kind", "name"}. Not while waiting jobs use it: they could never be made."""
+        from prompt_factory.civitai_box import added as _added
+
+        if not _scope.is_owner():
+            raise HTTPException(403, "only the owner can do this")
+        kind, name = str(body.get("kind") or ""), str(body.get("name") or "")
+        if not (_added.rows().get(kind) or {}).get(name):
+            raise HTTPException(404, "this model is not in the list")
+        with _vidq_lock:
+            n = sum(1 for j in _vidq if j.get("status") in ("queued", "running")
+                    and _uses_added((j.get("params") or {}).get("body"), kind, name))
+        if n:
+            raise HTTPException(409, f"{n} waiting jobs use this model")
+        _added.remove(kind, name)
+        _civitai_lists_changed()
+        return {"ok": True, "models": _civitai_rows()}
+
     @app.post("/api/instances/detect")
     def api_instances_detect(body: dict):
         """Ask a box what GPU it has. Never trust vram_gb blindly — unified
@@ -1660,6 +1734,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
             data["friendly_names"] = model_names.get_map()
         except Exception:
             data["friendly_names"] = {}
+        if c.get("_paid"):
+            from prompt_factory.civitai_box import added as _added
+
+            data["friendly_names"] = {
+                **{n: r["title"] for n, r in _added.rows()["diffusion_models"].items()}, **data["friendly_names"]}
         return data
 
     @app.get("/api/generation")
@@ -1813,10 +1892,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
         import re as _re
 
         from prompt_factory import lora_upload as _lu
+        from prompt_factory.civitai_box import added as _added
 
         _saved = _lu.family_override(ref)      # set at upload (or by hand): beats guessing from the name
         if _saved:
             return _saved
+        if _added.get("loras", ref):
+            return {"krea2"}                   # added with a CivitAI link
         s = ref.lower()
         fams: set = set()
         if _re.search(r"ltx|wan[_-]?2|hunyuan|svd|animatediff", s):
@@ -1892,6 +1974,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except Exception:
             pass
 
+        from prompt_factory.civitai_box import added as _added
+
         found: list[dict] = []
         for ref in refs:
             stem = Path(ref).stem
@@ -1919,7 +2003,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "family": "+".join(sorted(fams)) if fams else "unknown",
                     "comfy_ref": ref,
                     "is_base_stack": bool(db.get("is_base_stack")),
-                    "triggers": db.get("triggers"),
+                    "triggers": db.get("triggers") or ", ".join((_added.get("loras", ref) or {}).get("words") or []) or None,
                     "default_weight": 1.0,
                     "compatible": compatible,
                     "video": is_video,
@@ -6089,7 +6173,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         base = want.rsplit("/", 1)[-1].lower()
         for t in kinds:
             for n in (_box_lists["boxes"].get(box) or {}).get(t) or []:
-                if n.rsplit("/", 1)[-1].lower() == base:
+                file = n.rsplit("/", 1)[-1].lower()
+                if base in (file, file.rsplit(".", 1)[0]):      # the LoRA list gives names without ".safetensors"
                     return n
         return None
 
@@ -6173,6 +6258,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return "CivitAI cannot repaint faces"
         return ""
 
+    def _not_here(body: Any) -> bool:
+        """Does this job need a model that was only added by link? Then no box of mine has it."""
+        from prompt_factory.civitai_box import added as _added
+        from prompt_factory.civitai_box import book as _book
+
+        want = [("diffusion_models", getattr(body, "checkpoint", None) or "")]
+        for f in ("lora_names", "extra_lora_names"):
+            want += [("loras", _split_weight(x)[0]) for x in getattr(body, f, None) or []]
+        return any(n and _added.get(k, n) and not _book.find(k, n, cfg()) for k, n in want)
+
     def _lane_can(inst: dict | None, job: dict) -> bool:
         """May this box take this job from the shared line? Quick: the line can
         hold 20,000 jobs and is locked while this runs."""
@@ -6200,6 +6295,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         _name_on(b, name, kinds) for b in _box_lists["boxes"] if b != box)
             if inst.get("paid") and not ck:
                 ok = False
+            if ok and not inst.get("paid") and _not_here(body):
+                ok = False                   # it waits for the CivitAI box, also when that is off
             _can_memo[key] = ok
         return ok and not (inst.get("paid") and _paid_refuses(inst, job))
 
@@ -6218,6 +6315,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         kind, text = _marks.read(msg)
         off = ""
         back = False
+        lost = kind in ("blurred", "refused") and _not_here((job.get("params") or {}).get("body"))
         with _vidq_lock:
             if kind == "stop":
                 off = text
@@ -6229,7 +6327,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
             if off and _bs.is_on(inst):
                 _bs.switch(box, False, off)
             job.pop("board", None)
-            if job["status"] == "running":      # not when you cancelled it meanwhile
+            if lost and job["status"] == "running":
+                # CivitAI will not make it, and no box here has the model.
+                job.update(status="error", ended=time.time(), error=f"{text}. This PC does not have the model."[:300])
+            elif job["status"] == "running":    # not when you cancelled it meanwhile
                 back = True
                 job.update(status="queued", started=None, error=None, finished=None)
                 if kind in ("blurred", "refused"):
@@ -6243,6 +6344,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     _vidq.remove(job)
                     _vidq.insert(_ri(_vidq), job)
             _vidq_save_locked()
+        if job["status"] == "error":
+            _batch_record(job)
+            _sess_on_done(job)
         try:
             _ev.log("civitai", f"{job['id']}: {kind} — {text}" + (" — box switched off" if off else ""),
                     job=job["id"])

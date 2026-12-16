@@ -440,6 +440,9 @@ def _run_job(job_id: str) -> None:
                         _save_state()
             except Exception:
                 pass
+            from prompt_factory.civitai_box import keeper as _civitai
+
+            _civitai.look_again()       # the CivitAI box finds the new file now, without a restart
         # Best-effort auto-refresh (outline §4) — load local config if present
         try:
             from prompt_factory.config import load_config

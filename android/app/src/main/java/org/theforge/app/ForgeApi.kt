@@ -598,6 +598,7 @@ object ForgeApi {
                 gpu = o["gpu"]?.jsonPrimitive?.contentOrNull() ?: "",
                 arch = o["arch"]?.jsonPrimitive?.contentOrNull() ?: "",
                 enabled = o["enabled"]?.jsonPrimitive?.contentOrNull() != "false",
+                paid = o["paid"].b(),
             )
         } ?: emptyList()
     }
@@ -646,6 +647,22 @@ object ForgeApi {
     /** The Buzz that is left: blue, green, yellow. */
     suspend fun buzz(): List<Int> =
         Forge.get("/api/civitai/buzz").let { listOf(it["blue"].i(), it["green"].i(), it["yellow"].i()) }
+
+    private fun civitaiModels(o: JsonObject) = o["models"].objs().map {
+        CivitaiModel(it["kind"].s(), it["name"].s(), it["title"].s(), it["words"].strings(), it["page"].s())
+    }
+
+    /** The models that were added with a CivitAI link. */
+    suspend fun civitaiModels(): List<CivitaiModel> = civitaiModels(Forge.get("/api/civitai/models"))
+
+    /** Add one by its link. The second value: the title, when it was in the list already. */
+    suspend fun addCivitaiModel(link: String): Pair<List<CivitaiModel>, String?> {
+        val o = Forge.post("/api/civitai/models", "link" to link)
+        return civitaiModels(o) to (if (o["old"].b()) o["model"].obj()["title"].s() else null)
+    }
+
+    suspend fun removeCivitaiModel(m: CivitaiModel): List<CivitaiModel> =
+        civitaiModels(Forge.post("/api/civitai/models/remove", "kind" to m.kind, "name" to m.name))
 
     /** Move one waiting job to place `position` (1 = next to run). */
     suspend fun queueMove(jobId: String, position: Int) {
@@ -966,5 +983,16 @@ data class ForgeInstance(
     val gpu: String,
     val arch: String,
     val enabled: Boolean,
+    /** The CivitAI box: it takes models by link, not from files. */
+    val paid: Boolean = false,
+)
+
+/** A model on CivitAI that was added with a link (no file on the PC). */
+data class CivitaiModel(
+    val kind: String,
+    val name: String,
+    val title: String,
+    val words: List<String>,
+    val page: String,
 )
 
