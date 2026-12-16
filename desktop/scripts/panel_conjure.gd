@@ -42,6 +42,7 @@ var negative: TextEdit
 var checkpoints: OptionButton
 var boxes: OptionButton
 var add_model_btn: Button
+var pay: OptionButton              # CivitAI: SFW or NSFW, goes with each job
 var civitai_win: Window
 var preset: OptionButton
 var width_spin: SpinBox
@@ -130,6 +131,13 @@ func _ready() -> void:
 			_reload_lists()
 	)
 	row1.add_child(boxes)
+	pay = OptionButton.new()
+	pay.add_item("CivitAI: SFW")
+	pay.add_item("CivitAI: NSFW")
+	pay.select(1 if str(ForgeApi.pref("civitai", "sfw")) == "nsfw" else 0)
+	pay.visible = false
+	pay.item_selected.connect(func(_i): ForgeApi.set_pref("civitai", _pay()))
+	row1.add_child(pay)
 	var refresh := Button.new()
 	refresh.text = "Refresh"
 	refresh.tooltip_text = "Read the model and LoRA lists again from the render box."
@@ -573,6 +581,13 @@ func _fill_boxes(payload: Dictionary) -> void:
 func _paint_add_model() -> void:
 	var id := _instance_id()
 	add_model_btn.visible = _instances.any(func(i): return str(i.get("id", "")) == id and bool(i.get("paid", false)))
+	pay.visible = _instances.any(func(i): return bool(i.get("paid", false)))
+
+
+## How CivitAI is paid for the jobs from this page. Each job carries it; the switch on the Queue page is only for
+## jobs without it.
+func _pay() -> String:
+	return "nsfw" if pay.selected == 1 else "sfw"
 
 
 func _open_civitai_models() -> void:
@@ -983,6 +998,7 @@ func _decorate(job: Dictionary, to_jail: bool) -> Dictionary:
 	job["instance"] = _instance_id() if _instance_id() != "" else null
 	job["balance"] = balance_box.button_pressed
 	job["jail"] = to_jail
+	job["civitai"] = _pay()
 	job["face_redraw"] = false
 	job["face_strength"] = null
 	job["face_prompt"] = null
@@ -1093,6 +1109,7 @@ func _import_page() -> Dictionary:
 		"loras": picked.duplicate(true),
 		"instance": _instance_id(),
 		"balance": balance_box.button_pressed,
+		"civitai": _pay(),
 		# The box a prompt goes to when it names none. Shared line = no box rule.
 		"box": "" if balance_box.button_pressed else _instance_id(),
 	}
@@ -1350,6 +1367,8 @@ func _download_catalog() -> void:
 	out.append("  checkpoint: %s" % (_checkpoint() if _checkpoint() != "" else "?"))
 	out.append("  size: %dx%d  steps: %d  cfg: %s  images per prompt: %d" % [int(width_spin.value), int(height_spin.value), int(steps_spin.value), str(cfg_spin.value), int(count_spin.value)])
 	out.append("  character folder: %s" % (character_edit.text.strip_edges() if character_edit.text.strip_edges() != "" else "(none: today's date folder)"))
+	if pay.visible:
+		out.append("  civitai: %s" % _pay())
 	var page_loras: PackedStringArray = []
 	for l in picked:
 		page_loras.append("%s:%s" % [l.get("name", ""), l.get("weight", 1)])

@@ -9690,6 +9690,7 @@ async function qgConjure(rush) {
       seed: (seedRaw === "" || seedRaw === "-1") ? null : parseInt(seedRaw, 10),
       // ⚡ Rush: the server puts them at the front, in order, in one call.
       front: !!rush,
+      civitai: qgPay(),
     };
     // A model family with missing files (Anima): offer them instead of a ComfyUI error.
     if (window.forgeCheckRequirements && !(await window.forgeCheckRequirements(body.checkpoint))) return;
@@ -10092,6 +10093,7 @@ if ($("#btnQgImportCatalog")) {
     out.push(`  checkpoint: ${($("#qgCkpt") || {}).value || "?"}`);
     out.push(`  size: ${($("#qgWidth") || {}).value}x${($("#qgHeight") || {}).value}  steps: ${($("#qgSteps") || {}).value}  cfg: ${($("#qgCfg") || {}).value}  images per prompt: ${($("#qgCount") || {}).value}`);
     out.push(`  character folder: ${($("#qgCharacter") || {}).value || "(none: today's date folder)"}`);
+    if ($("#qgPayWrap") && !$("#qgPayWrap").hidden) out.push(`  civitai: ${qgPay()}`);
     out.push(`  LoRAs on the page: ${(typeof _qgLoras !== "undefined" && _qgLoras.length) ? _qgLoras.map((l) => l.name + ":" + l.weight).join(", ") : "(none)"}`);
     out.push(`  negative prompt: ${($("#qgNegative") || {}).value || "(none)"}`, "");
     try {
@@ -10188,7 +10190,7 @@ if ($("#btnQgImportGo")) {
         count: it.count || per,
         lora_names: (it.loras !== undefined ? it.loras : _qgLoras).map((l) => `${l.name}::${l.weight}`),
         seed: it.seed != null ? it.seed : ((seedRaw === "" || seedRaw === "-1") ? null : parseInt(seedRaw, 10)),
-        civitai: it.civitai || null,
+        civitai: it.civitai || qgPay(),
       };
       if (st) st.textContent = `${rush ? "Rushing" : "Queueing"} ${n + 1} / ${items.length}…`;
       try {
@@ -15123,6 +15125,18 @@ function qgPaintCivAdd() {
   const b = $("#qgCivAdd");
   const boxes = [...((_instAll && _instAll.instances) || []), ...((_vqData && _vqData.boxes) || [])];
   if (b) b.hidden = !(_qgView && boxes.some((i) => i.id === _qgView && i.paid));
+  const w = $("#qgPayWrap");
+  if (w) { w.hidden = !boxes.some((i) => i.paid); w.style.display = w.hidden ? "none" : ""; }
+}
+
+/** How CivitAI is paid for the jobs from this page: "sfw" or "nsfw". Each job carries it; the switch on the Queue
+ *  page is only for jobs without it. One choice for all box tabs: a job can move to another box later. */
+function qgPay() {
+  return ($("#qgPay") || {}).value === "nsfw" ? "nsfw" : "sfw";
+}
+if ($("#qgPay")) {
+  try { if (localStorage.getItem("pf_qg_pay") === "nsfw") $("#qgPay").value = "nsfw"; } catch (_) {}
+  $("#qgPay").addEventListener("change", () => { try { localStorage.setItem("pf_qg_pay", qgPay()); } catch (_) {} });
 }
 
 function civPaint(models) {

@@ -108,6 +108,8 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
     var loraList by remember { mutableStateOf<LoraList?>(null) }
     var showLoras by remember { mutableStateOf(false) }
     var showCivitai by remember { mutableStateOf(false) }
+    // How CivitAI is paid for the jobs from this screen. One choice for all tabs: a job can move to another box later.
+    var pay by rememberSaveable { mutableStateOf(Settings.str("qc_civitai", "sfw")) }
     var loading by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -352,6 +354,23 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
                         Text("Add model")
                     }
                 }
+                if (boxes.any { it.paid }) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) {
+                        Text("CivitAI", style = MaterialTheme.typography.bodyMedium)
+                        listOf("sfw" to "SFW", "nsfw" to "NSFW").forEach { (v, t) ->
+                            FilterChip(
+                                selected = pay == v,
+                                onClick = { pay = v; Settings.putStr("qc_civitai", v) },
+                                enabled = !sending,
+                                label = { Text(t) },
+                            )
+                        }
+                    }
+                }
                 if (sharedLine && matchedLoaded && modelNames.isEmpty()) {
                     Text(
                         "No model exists on every box. Pick one box tab to queue to that box.",
@@ -495,6 +514,7 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
                                 hold = !front && !jail,
                                 front = front,
                                 jail = jail,
+                                civitai = pay,
                             )
                             // An older Forge ignores "front": move the new jobs up, in order.
                             val moveErr = if (front && !r["front"].b()) Forge.bringToFront(Forge.queuedIds(r)) else ""
@@ -533,7 +553,7 @@ fun QuickConjureScreen(modifier: Modifier = Modifier) {
                         "checkpoint" to checkpoint.ifBlank { null }, "negative" to negative.trim(),
                         "width" to size?.first, "height" to size?.second, "steps" to steps.toIntOrNull(),
                         "cfg" to cfg.toFloatOrNull(), "count" to count, "loras" to loraNow().ifEmpty { null },
-                        "box" to if (sharedLine) null else instanceId.ifBlank { null },
+                        "box" to if (sharedLine) null else instanceId.ifBlank { null }, "civitai" to pay,
                     )
                 })
 

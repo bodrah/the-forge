@@ -518,6 +518,17 @@ func _exercise_ui(desk) -> String:
 	conj.boxes.item_selected.emit(1)
 	if not conj.add_model_btn.visible:
 		return "add model does not show on the CivitAI box"
+	var pay_was: int = conj.pay.selected
+	conj.pay.select(1)
+	var pay_err := ""
+	if not conj.pay.visible or conj._body_from_page("x", false).get("civitai") != "nsfw":
+		pay_err = "civitai nsfw is not on a conjure job"
+	var pay_page: Dictionary = conj._import_page()
+	if conj.ImportFile.body_for({"prompt": "x"}, pay_page, {}, {}, false).get("civitai") != "nsfw" or conj.ImportFile.body_for({"prompt": "x", "civitai": "sfw"}, pay_page, {}, {}, false).get("civitai") != "sfw":
+		pay_err = "civitai choice and a file's own mark"
+	conj.pay.select(pay_was)
+	if pay_err != "":
+		return pay_err
 	conj._filling = false
 	var civ = preload("res://scripts/civitai_models.gd").new()
 	desk.add_child(civ)

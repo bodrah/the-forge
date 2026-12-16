@@ -547,6 +547,8 @@ object ForgeApi {
         front: Boolean = false,
         /** Straight into the Jail: it runs only when released. */
         jail: Boolean = false,
+        /** "sfw" or "nsfw": how this job is paid when CivitAI makes it. null = the switch on the Queue screen. */
+        civitai: String? = null,
     ): JsonObject {
         val payload = buildJsonObject {
             put("positive", positive)
@@ -567,6 +569,7 @@ object ForgeApi {
             put("hold", hold)
             if (front) put("front", true)
             if (jail) put("jail", true)
+            if (civitai != null) put("civitai", civitai)
         }.toString()
         return json.parseToJsonElement(postJson("/api/quickgen", payload).ifBlank { "{}" }) as? JsonObject ?: JsonObject(emptyMap())
     }

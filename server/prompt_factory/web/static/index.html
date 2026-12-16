@@ -337,6 +337,9 @@
         <label title="How each step is taken. A model change picks the one its family is made for.">Sampler <select id="qgSampler" style="width:9.5rem"></select></label>
         <label title="How the noise steps are spread. A model change picks the one its family is made for (Anima, Flux, Krea 2: simple; Illustrious: normal).">Scheduler <select id="qgScheduler" style="width:8.5rem"></select></label>
         <label>Seed <input id="qgSeed" placeholder="random" style="width:8rem" /></label>
+        <label id="qgPayWrap" hidden style="display:none">CivitAI
+          <select id="qgPay"><option value="sfw">SFW</option><option value="nsfw">NSFW</option></select>
+        </label>
         <label class="chk" title="After the image is made, detect faces and repaint them at higher detail. Uses the Detail tab's settings.">
           <input id="qgFaceRedraw" type="checkbox" /> 💀 Repaint faces
         </label>
@@ -1927,7 +1930,7 @@
     <button type="button" data-act="remove">Remove from preview</button>
     <button type="button" data-act="delete" class="ctx-danger">Destroy file…</button>
   </div>
-  <script src="/static/app.js?v=20261216-addlink"></script>
+  <script src="/static/app.js?v=20261216-pay"></script>
   <script src="/static/multiuser.js?v=20261027-2"></script>
   <script src="/static/storage.js?v=1"></script>
   <script src="/static/update.js?v=1"></script>

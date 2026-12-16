@@ -235,14 +235,17 @@ the CivitAI site. This needs the CivitAI key (step 2), and the key must be allow
    - **With a file:** put the model on this PC (step 3). CivitAI must have the same file. The Forge finds
      the right model by the file's content, so the file name does not matter.
 2. Open **Queue**. Next to **This PC** there is now **CivitAI**. It is off. Tick it to switch it on.
-3. Pick **SFW** (pays with blue and green Buzz; CivitAI hides a picture that it rates as adult, and
-   you still pay for it) or **NSFW** (pays with yellow Buzz). Pick how many jobs run at once.
-4. In **Quick Conjure** pick the tab **CivitAI**, or **All boxes**: then every box that is on helps.
+   Pick how many jobs run at once.
+3. In **Quick Conjure** pick the tab **CivitAI**, or **All boxes**: then every box that is on helps.
+4. In **Quick Conjure** pick **SFW** (pays with blue and green Buzz; CivitAI hides a picture that it
+   rates as adult, and you still pay for it) or **NSFW** (pays with yellow Buzz). Each new job keeps
+   this choice. The same switch in the **Queue** is only for jobs that have no choice of their own.
 
 CivitAI takes jobs with one picture, without a start picture and without face repaint. The first
 job with a model can wait 10 to 25 minutes, because CivitAI loads the model first.
 Without Buzz, or after 5 hidden or refused pictures in a row, the box switches itself off and says why.
-An import file can say it for each prompt: `"civitai": "sfw"` or `"civitai": "nsfw"`.
+An import file can say it for each prompt: `"civitai": "sfw"` or `"civitai": "nsfw"`. Left out: the choice
+on the **Quick Conjure** page.
 
 ### 7. Problems
 

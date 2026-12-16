@@ -437,7 +437,7 @@ static func body_for(item: Dictionary, page: Dictionary, check: Dictionary, arch
 		"count": int(item.get("count", page.get("count", 1))),
 		"lora_names": _lora_names(loras),
 		"seed": seed,
-		"civitai": item.get("civitai", null),
+		"civitai": item.get("civitai", page.get("civitai", null)),
 	}
 
 
