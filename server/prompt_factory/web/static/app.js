@@ -4938,7 +4938,7 @@ function _genTimerPaint() {
       if (key !== _gtKey) { _gtKey = key; _gtLocalStart = Date.now() / 1000; }
       t0 = _gtLocalStart + skew;
     }
-    jn.textContent = `working… ${fmtDuration(nowS - t0)}`;
+    jn.textContent = `${p.job_pct == null ? "working…" : Math.floor(p.job_pct) + "% ·"} ${fmtDuration(nowS - t0)}`;
   }
 }
 setInterval(() => { try { _genTimerPaint(); } catch (_) {} }, 1000);
@@ -5005,8 +5005,7 @@ function applyGenProgress(p) {
     oBar.style.width = overallPct + "%";
   }
 
-  // Current job bar — always indeterminate while running (no step %).
-  // Comfy only reports sampler steps; VAE/decode/save come after and look "stuck".
+  // Current job bar: job_pct is the server's time guess (live.py). None (a video) = just moving.
   const jBar = $("#genJobBar");
   const jNums = $("#genJobNums");
   const jMeta = $("#genJobMeta");
@@ -5035,8 +5034,8 @@ function applyGenProgress(p) {
       jBar.classList.add("ok");
       jBar.style.width = "100%";
     } else if (status === "running") {
-      jBar.classList.add("indeterminate");
-      jBar.style.width = "35%";
+      if (p.job_pct == null) jBar.classList.add("indeterminate");
+      jBar.style.width = p.job_pct == null ? "35%" : p.job_pct + "%";
     } else {
       jBar.style.width = "0%";
     }
@@ -10735,6 +10734,60 @@ let _qBuzz = null;
 let _qBuzzAt = 0;
 
 const _qTabOpen = () => { const t = $("#tab-queue"); return !!(t && t.classList.contains("active")); };
+
+/* ── The pictures that are being made now ──────────────────────────────
+ * One card for each running picture, in its own shape, with its half-done
+ * picture and a percent. The server guesses the percent from the time the last
+ * pictures took. */
+let _qLiveBusy = false, _qLiveNoRoute = 0;
+async function _qLivePoll() {
+  const box = $("#queueLive");
+  if (!box || _qLiveBusy || document.hidden || !_qTabOpen() || Date.now() - _qLiveNoRoute < 300000) return;
+  if (box.hidden && !(window.__vidq || []).some((j) => j.status === "running")) return;
+  _qLiveBusy = true;
+  try {
+    const r = await fetch("/api/gen/live", { credentials: "same-origin" });
+    if (r.status === 404 || r.status === 403) _qLiveNoRoute = Date.now();      // an older Forge
+    if (r.ok) _qLivePaint((await r.json()).items || []);
+  } catch (_) {
+  } finally { _qLiveBusy = false; }
+}
+function _qLivePaint(items) {
+  const box = $("#queueLive");
+  const old = new Map([...box.children].map((el) => [el.dataset.key, el]));
+  for (const it of items) {
+    const key = `${it.id}/${it.index}`;                    // a new picture starts a new card
+    let card = old.get(key);
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "q-live-card";
+      card.dataset.key = key;
+      card.innerHTML = `<div class="q-live-pic"><img alt="" hidden /><span class="q-live-pct"></span></div>
+        <div class="gen-bar-track"><div class="gen-bar-fill"></div></div><div class="q-live-name"></div>`;
+      box.appendChild(card);
+    }
+    old.delete(key);
+    card.style.setProperty("--r", it.w && it.h ? it.w / it.h : 0.75);
+    const pct = Math.floor(it.pct) + "%";
+    card.querySelector(".q-live-pct").textContent = pct;
+    card.querySelector(".gen-bar-fill").style.width = pct;
+    const name = card.querySelector(".q-live-name");
+    name.textContent = [it.box, it.total > 1 ? `${it.index}/${it.total}` : "", it.label].filter(Boolean).join(" · ");
+    name.title = it.label || "";
+    if (it.seq && Number(card.dataset.seq || 0) !== it.seq) {
+      card.dataset.seq = it.seq;
+      const next = new Image();                            // swap only when it is loaded: no blinking
+      next.onload = () => {
+        const img = card.querySelector("img");
+        if (Number(card.dataset.seq) === it.seq) { img.src = next.src; img.hidden = false; }
+      };
+      next.src = `/api/gen/live/picture?id=${encodeURIComponent(it.id)}&seq=${it.seq}`;
+    }
+  }
+  old.forEach((el) => el.remove());
+  box.hidden = !items.length;
+}
+setInterval(_qLivePoll, 1000);
 
 async function _qLoadBuzz(force) {
   if (!force && Date.now() - _qBuzzAt < 60000) return;

@@ -605,6 +605,20 @@ func _exercise_ui(desk) -> String:
 		return "released job missing from queue"
 	if str(desk.queue_panel.summary.text).find("2 waiting") < 0:
 		return "queue summary after release %s" % desk.queue_panel.summary.text
+	var live: Array = [
+		{"id": "a", "box": "local", "label": "one", "w": 896, "h": 1152, "pct": 42.7, "seq": 0, "index": 1, "total": 1},
+		{"id": "b", "box": "civitai", "label": "two", "w": 1216, "h": 832, "pct": 3.0, "seq": 0, "index": 2, "total": 4}]
+	desk.queue_panel.show_live(live)
+	var cards: Array = desk.queue_panel._live_cards.values()
+	if cards.size() != 2 or not desk.queue_panel.live_row.visible or cards[0].number.text != "42%":
+		return "live pictures: cards"
+	for i in 2:
+		var shape: Vector2 = cards[i].frame.custom_minimum_size
+		if absf(shape.x / shape.y - float(live[i].w) / live[i].h) > 0.01:
+			return "live pictures: shape %s" % shape
+	desk.queue_panel.show_live([])
+	if desk.queue_panel.live_row.visible or not desk.queue_panel._live_cards.is_empty():
+		return "live pictures: cards stayed"
 	desk.queue_panel.on_progress({"status": "running", "total_images": 4, "processed_images": 1})
 	var render_text: String = desk.queue_panel.progress_label.text
 	desk.queue_panel._set_jail_busy(true)

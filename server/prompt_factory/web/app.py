@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PrivateAttr
 
+from prompt_factory import live as _live
 from prompt_factory.box_state import clean_mode as _clean_mode
 from prompt_factory.character.pack import (
     is_locked,
@@ -2107,13 +2108,43 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 d[k] = None
             d["finished_count"] = 0
             return d
-        if instance:
-            return board_for(instance).snapshot()
+        from prompt_factory import live as _live
+
         boards = all_boards()
-        for b in boards.values():
-            if b.is_running():
-                return b.snapshot()
-        return boards[""].snapshot()
+        lane = instance or next((k for k, b in boards.items() if b.is_running()), "")
+        d = board_for(lane).snapshot()
+        if d.get("is_running"):
+            d["job_pct"] = _live.percent_for(lane)
+        return d
+
+    @app.get("/api/gen/live")
+    def api_gen_live():
+        """Every picture that is being made now: size, percent, and the number
+        of its newest half-done picture (seq, 0 = none yet)."""
+        from prompt_factory import live as _live
+
+        rows = _live.rows()
+        if rows and not _scope.is_owner():
+            with _vidq_lock:
+                mine = {j["id"] for j in _vidq if j["status"] == "running" and _mine(j)}
+            rows = [r for r in rows if r["id"] in mine]
+        return {"items": rows}
+
+    @app.get("/api/gen/live/picture")
+    def api_gen_live_picture(id: str, seq: int = 0):  # noqa: A002
+        """The newest half-done picture of one running job."""
+        from fastapi.responses import Response
+
+        from prompt_factory import live as _live
+
+        if not _scope.is_owner():
+            with _vidq_lock:
+                if not any(j["id"] == id and _mine(j) for j in _vidq):
+                    raise HTTPException(404, "no picture yet")
+        blob, mime = _live.frame(id)
+        if not blob:
+            raise HTTPException(404, "no picture yet")
+        return Response(content=blob, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/gen/progress/lanes")
     def api_gen_progress_lanes():
@@ -2148,7 +2179,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return {"lanes": out, "default": default_id}
 
     @app.get("/api/gen/preview")
-    def api_gen_preview(seq: int | None = None):
+    def api_gen_preview(seq: int | None = None, instance: str = ""):
         """Latest live latent preview JPEG/PNG for the in-progress pane.
 
         Poll progress for ``preview_seq``; when it changes, load this URL so the
@@ -2156,13 +2187,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
         """
         from fastapi.responses import Response
 
-        from prompt_factory.gen_progress import BOARD, board_for
+        from prompt_factory.gen_progress import BOARD, all_boards, board_for
 
         if not _scope.is_owner():
             lane = _my_running_lane()
             if lane is None:
                 raise HTTPException(404, "no preview yet")
             BOARD = board_for(lane)   # their own lane's board
+        elif instance:
+            BOARD = board_for(instance)
+        else:                         # the same board /api/gen/progress shows
+            BOARD = next((b for b in all_boards().values() if b.is_running()), BOARD)
         blob, mime = BOARD.get_preview_bytes()
         if not blob:
             raise HTTPException(404, "no preview yet")
@@ -6488,6 +6523,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             _md_hits: list = []
             _md.job_hits.set(_md_hits)
             try:
+                _live_start(job, worker if paid else _lane_of(job))
                 if job["kind"] == "t2v":
                     p = job["params"]
                     _t2v_worker(
@@ -6637,6 +6673,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 except Exception:
                     pass
             finally:
+                _live.stop(job["status"] == "done")
                 # A job put back in the line has NOT finished - stamping it
                 # would make the UI show it as complete while it waits.
                 # (given_back: another box may have started it already.)
@@ -6774,6 +6811,26 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def _mine(job: dict) -> bool:
         """Owner sees every job; everyone else only their own."""
         return _scope.is_owner() or (job.get("owner") or "owner") == _scope.current_uid()
+
+    def _live_start(job: dict, lane: str | None) -> None:
+        """The Queue tab follows this picture job from now on."""
+        try:
+            p = job.get("params") or {}
+            b = p.get("body") if job["kind"] == "img" else {}
+            get = b.get if isinstance(b, dict) else (lambda k: getattr(b, k, None))
+            w, h, total = int(get("width") or 0), int(get("height") or 0), 1
+            if job["kind"] == "img":
+                total = max(1, int(get("rounds") or 1)) * max(1, int(get("jobs_per_round") or 1)) * max(1, int(get("images_per_job") or 1))
+            elif job["kind"] in ("edit", "merge"):
+                total = max(1, int(p.get("qty") or 1)) * (max(1, len(p.get("paths") or [])) if job["kind"] == "edit" else 1)
+            if not (w and h) and p.get("paths"):
+                from PIL import Image as _Image
+
+                with _Image.open(p["paths"][0]) as im:      # reads only the head of the file
+                    w, h = im.size
+            _live.start(job["id"], lane=str(lane or ""), kind=job["kind"], label=str(job.get("label") or ""), w=w, h=h, total=total)
+        except Exception:  # noqa: BLE001 - a missing card must never stop a render
+            pass
 
     def _my_running_lane() -> str | None:
         with _vidq_lock:

@@ -40,15 +40,18 @@ var overall_meta: Label
 var job_label: Label
 var job_meta: Label
 var fail_label: Label
-var preview: TextureRect
+# The pictures that are being made now: one card each, in its own shape.
+const LIVE_H := 300.0
+var live_row: HFlowContainer
+var _live_cards: Dictionary = {}    # "job/picture number" -> its card
+var _live_busy := false
+var _live_wait := 0.0
 var _progress: Dictionary = {}
 var _skew := 0.0
 var _sess: Dictionary = {}
 var _tick_acc := 0.0
 var _job_key := ""
 var _job_local_start := 0.0
-var _preview_seq := 0
-var _preview_token := 0
 var _press_at: Dictionary = {}
 # Cancelled jobs window and the "Queue complete" window.
 var _cancel_win: Window
@@ -122,11 +125,11 @@ func _ready() -> void:
 	job_meta.add_theme_color_override("font_color", Art.MUTED)
 	job_meta.add_theme_font_size_override("font_size", 12)
 	board_text.add_child(job_meta)
-	preview = TextureRect.new()
-	preview.custom_minimum_size = Vector2(150, 150)
-	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	board.add_child(preview)
+	live_row = HFlowContainer.new()
+	live_row.add_theme_constant_override("h_separation", 12)
+	live_row.add_theme_constant_override("v_separation", 8)
+	live_row.visible = false
+	box.add_child(live_row)
 
 	# Wraps onto a new line when space is short (big text size, small window).
 	var actions := HFlowContainer.new()
@@ -189,6 +192,11 @@ func _process(delta: float) -> void:
 	if _tick_acc >= 1.0 and is_visible_in_tree():
 		_tick_acc = 0.0
 		_paint_timers()
+		_live_wait -= 1.0
+		if _live_wait <= 0.0 and (live_row.visible or str(_progress.get("status", "")) == "running"):
+			_load_live()
+	for card in _live_cards.values():      # the bar glides to the newest percent
+		card.bar.value = move_toward(card.bar.value, card.pct, delta * maxf(2.0, absf(card.pct - card.bar.value) * 2.0))
 
 
 func on_progress(payload: Dictionary) -> void:
@@ -218,10 +226,6 @@ func on_progress(payload: Dictionary) -> void:
 		parts.append(str(payload["phase"]))
 	job_meta.text = " · ".join(parts) if parts.size() else ("Waiting…" if state == "idle" else str(payload.get("message", "")))
 	_paint_timers()
-	var seq := int(payload.get("preview_seq", 0))
-	if state == "running" and seq > _preview_seq:
-		_preview_seq = seq
-		_load_preview(seq)
 
 
 ## Called by the desk with /api/session/stats: the queue session this person is in.
@@ -258,7 +262,8 @@ func _paint_timers() -> void:
 			_job_key = key
 			_job_local_start = Time.get_unix_time_from_system()
 		t0 = _job_local_start + _skew
-	job_label.text = "Current image: working… " + fmt_duration(now_s - t0)
+	var pct = p.get("job_pct")
+	job_label.text = "Current image: " + ("working… " if pct == null else "%d%% · " % int(pct)) + fmt_duration(now_s - t0)
 
 
 ## The board's log has "HH:MM:SS Image N/total · job" the moment each image starts.
@@ -292,15 +297,94 @@ static func fmt_duration(seconds: float) -> String:
 	return "%ds" % s
 
 
-func _load_preview(seq: int) -> void:
-	_preview_token += 1
-	var token := _preview_token
-	var res: Dictionary = await ForgeApi.request("GET", "/api/gen/preview?seq=%d" % seq, null, true, 20.0)
-	if not is_inside_tree() or token != _preview_token or not res.ok:
+func _load_live() -> void:
+	if _live_busy:
+		return
+	_live_busy = true
+	var res: Dictionary = await ForgeApi.request("GET", "/api/gen/live", null, false, 20.0, true, false)
+	if not is_inside_tree():
+		return
+	_live_busy = false
+	if res.ok and typeof(res.json) == TYPE_DICTIONARY:
+		show_live(res.json.get("items", []))
+	elif int(res.get("status", 0)) in [403, 404]:
+		_live_wait = 300.0      # an older Forge has no live pictures
+
+
+## `items` from /api/gen/live: one card for each picture in the making.
+func show_live(items: Array) -> void:
+	var gone := _live_cards.duplicate()
+	for it in items:
+		var key := "%s/%d" % [str(it.get("id", "")), int(it.get("index", 0))]   # a new picture starts a new card
+		var card: Dictionary = _live_cards.get(key, {})
+		if card.is_empty():
+			card = _live_card()
+			_live_cards[key] = card
+		gone.erase(key)
+		var w := float(it.get("w", 0))
+		var h := float(it.get("h", 0))
+		var ratio := w / h if w > 0.0 and h > 0.0 else 0.75
+		card.frame.custom_minimum_size = Vector2(clampf(LIVE_H * ratio, 120.0, 560.0), minf(LIVE_H, 560.0 / ratio))
+		card.pct = float(it.get("pct", 0.0))
+		card.number.text = "%d%%" % int(card.pct)
+		var parts: PackedStringArray = [str(it.get("box", ""))]
+		if int(it.get("total", 1)) > 1:
+			parts.append("%d/%d" % [int(it.get("index", 1)), int(it.get("total", 1))])
+		if str(it.get("label", "")) != "":
+			parts.append(str(it["label"]))
+		card.name.text = " · ".join(parts)
+		var seq := int(it.get("seq", 0))
+		if seq > 0 and seq != int(card.seq):
+			card.seq = seq
+			_load_live_picture(card, str(it.get("id", "")), seq)
+	for key in gone:
+		gone[key].root.queue_free()
+		_live_cards.erase(key)
+	live_row.visible = not _live_cards.is_empty()
+
+
+func _live_card() -> Dictionary:
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 4)
+	live_row.add_child(root)
+	var frame := Panel.new()
+	frame.clip_contents = true
+	root.add_child(frame)
+	var pic := TextureRect.new()
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.add_child(pic)
+	var number := Label.new()
+	number.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 6)
+	number.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	number.add_theme_font_size_override("font_size", 20)
+	number.add_theme_color_override("font_outline_color", Color.BLACK)
+	number.add_theme_constant_override("outline_size", 8)
+	frame.add_child(number)
+	var line := ProgressBar.new()
+	line.max_value = 100
+	line.step = 0.0
+	line.show_percentage = false
+	line.custom_minimum_size = Vector2(0, 8)
+	root.add_child(line)
+	var name_label := Label.new()
+	name_label.clip_text = true
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_label.add_theme_color_override("font_color", Art.MUTED)
+	name_label.add_theme_font_size_override("font_size", 12)
+	root.add_child(name_label)
+	return {"root": root, "frame": frame, "pic": pic, "number": number, "bar": line, "name": name_label, "pct": 0.0, "seq": 0}
+
+
+func _load_live_picture(card: Dictionary, id: String, seq: int) -> void:
+	var res: Dictionary = await ForgeApi.request("GET", "/api/gen/live/picture?id=%s&seq=%d" % [id.uri_encode(), seq], null, true, 20.0)
+	if not is_inside_tree() or not res.ok or not is_instance_valid(card.pic) or int(card.seq) != seq:
 		return
 	var tex := Thumbs.decode_texture(res.bytes)
 	if tex:
-		preview.texture = tex
+		card.pic.texture = tex
 
 
 func page_offset() -> int:

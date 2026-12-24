@@ -11,6 +11,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from prompt_factory import live as _live
+
 
 @dataclass
 class GenState:
@@ -222,6 +224,10 @@ class GenProgress:
             self._state.preview_seq = int(self._state.preview_seq or 0) + 1
             self._state.message = f"Image {index}/{self._state.total_images} · {job_id}/{seed_index:02d}"
             self._append_log(self._state.message)
+            total = self._state.total_images
+        live = _live.current()
+        if live is not None:
+            live.next_picture(index, total)
 
     def set_preview(self, data_url: str) -> None:
         """Store latest Comfy latent preview from a data URL (legacy path)."""
@@ -342,6 +348,9 @@ class GenProgress:
         ``path`` should be the final file shown to the user: post face-redraw
         when redraw applied, otherwise the plain gen WebP.
         """
+        live = _live.current()
+        if live is not None:
+            live.done()
         with self._lock:
             self._state.completed_images += 1
             self._state.current_step = self._state.current_step_max or self._state.current_step

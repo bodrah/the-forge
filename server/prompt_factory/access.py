@@ -45,6 +45,7 @@ USER_BASE: list[Rule] = [
     ("GET", r"^/api/character/folders$"),      # Quick Conjure's name list (their own folders)
     ("GET", r"^/api/gen/progress(/lanes)?$"),
     ("GET", r"^/api/gen/preview$"),
+    ("GET", r"^/api/gen/live(/picture)?$"),   # their own running pictures
     ("POST", r"^/api/quickgen(/cancel-all)?$"),
     ("GET", r"^/api/quickgen/batch/[^/]+$"),
     # their own pictures (the folder is fixed per request in the server)

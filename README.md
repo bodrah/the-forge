@@ -24,6 +24,7 @@ The two apps are remote controls for the server. You always need the server.
 - **The Mountain** – a locked master prompt; a local LLM writes the scenes; many jobs, many images.
 - **Quick Conjure** – plain prompt in, picture out. Import whole batches from `.json`, `.txt` or `.csv`.
 - **Queue** – reorder, pause, cancel, jail, and **Rush** a job or a whole file to the front.
+  It shows each picture while it is made, in its own shape, with a percent that learns from your last pictures.
 - **Gallery** – search, share, move, export (WebP with metadata in the standard A1111 / CivitAI format).
 - **Img2Img**, **Storyboard**, **Vision** (picture → prompt), **Repair Bay** (edit, detailers, upscale).
 - **LTX Anim** and **Text to Video** – turn pictures or text into short videos with LTX-Video 2.3.

@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from prompt_factory import live as _live
+
 
 class ComfyError(RuntimeError):
     pass
@@ -96,6 +98,15 @@ class ComfyClient:
         payload = {"prompt": self._localize_model_names(workflow), "client_id": self.client_id}
         if self.civitai_mode and self.base_url.endswith("/civitai"):
             payload["extra_data"] = {"civitai_mode": self.civitai_mode}
+        # A picture job from the queue: ask for its half-done pictures and listen
+        # for them. ComfyUI makes none unless the job itself asks.
+        live = _live.current()
+        if live is not None:
+            payload.setdefault("extra_data", {})["preview_method"] = _live.PREVIEW
+            live.prompt(workflow)
+            if getattr(self, "_prog_thread", None) is None:
+                self.start_progress_listen()
+                self._own_ears = True
         r = requests.post(
             f"{self.base_url}/prompt",
             json=payload,
@@ -163,10 +174,15 @@ class ComfyClient:
         self._on_progress = on_progress
         self._on_preview = on_preview
         self._on_preview_bytes = on_preview_bytes
+        self._own_ears = False
+        stop, connected = self._prog_stop, self._prog_connected
+        live = _live.current()
 
         def _emit_preview(blob: bytes, mime: str) -> None:
             if not blob:
                 return
+            if live is not None:
+                live.picture(blob, mime)
             try:
                 if self._on_preview_bytes is not None:
                     self._on_preview_bytes(blob, mime)
@@ -224,32 +240,39 @@ class ComfyClient:
             try:
                 import websocket  # type: ignore
             except ImportError:
-                self._prog_connected.set()
+                connected.set()
                 return
+            # The line can break in the middle of a picture: open it again.
+            while not stop.is_set() and (live is None or live.open):
+                _listen_once(websocket)
+                connected.set()
+                stop.wait(2.0)
+
+        def _listen_once(websocket: Any) -> None:
             ws = None
             try:
                 ws = websocket.WebSocket()
                 # Short recv timeout so stop is responsive; previews keep flowing
                 ws.settimeout(0.25)
                 ws.connect(self._ws_url(), timeout=5)
-                self._prog_connected.set()
-                while not self._prog_stop.is_set():
+                connected.set()
+                while not stop.is_set() and (live is None or live.open):
                     try:
                         raw = ws.recv()
-                    except Exception:
-                        if self._prog_stop.is_set():
-                            break
+                    except (websocket.WebSocketTimeoutException, TimeoutError):
                         continue
+                    except Exception:
+                        break
                     if raw is None:
                         continue
                     if isinstance(raw, (bytes, bytearray)):
-                        if self._on_preview is None and self._on_preview_bytes is None:
+                        if self._on_preview is None and self._on_preview_bytes is None and live is None:
                             continue
                         _handle_binary(bytes(raw))
                         continue
                     if not isinstance(raw, str):
                         continue
-                    if self._on_progress is None:
+                    if self._on_progress is None and live is None:
                         continue
                     try:
                         msg = json.loads(raw)
@@ -263,13 +286,15 @@ class ComfyClient:
                     if want and pid and str(pid) != str(want):
                         continue
                     try:
-                        self._on_progress(
-                            int(data.get("value") or 0), int(data.get("max") or 0)
-                        )
+                        value, most = int(data.get("value") or 0), int(data.get("max") or 0)
+                        if live is not None:
+                            live.step(value, most, data.get("node"))
+                        if self._on_progress is not None:
+                            self._on_progress(value, most)
                     except Exception:
                         pass
             except Exception:
-                self._prog_connected.set()
+                connected.set()
             finally:
                 try:
                     if ws is not None:
@@ -296,6 +321,7 @@ class ComfyClient:
             t.join(timeout=2.0)
         self._prog_thread = None
         self._prog_stop = None
+        self._own_ears = False
 
     def wait_history(
         self,
@@ -346,7 +372,7 @@ class ComfyClient:
                 time.sleep(poll)
             raise ComfyError(f"timeout waiting for prompt {prompt_id}")
         finally:
-            if own_listen:
+            if own_listen or getattr(self, "_own_ears", False):
                 self.stop_progress_listen()
             else:
                 self.set_progress_prompt_id(None)

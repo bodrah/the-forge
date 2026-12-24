@@ -61,6 +61,41 @@
   max-height: 6rem;
   overflow: auto;
 }
+.q-live { display: flex; flex-wrap: wrap; gap: 0.8rem; margin: 0 0 0.8rem; }
+.q-live[hidden] { display: none; }
+/* One picture in the making: --r is its own width / height. */
+.q-live-card { width: min(100%, calc(min(330px, 50vh) * var(--r))); min-width: 130px; }
+.q-live-pic {
+  position: relative;
+  aspect-ratio: var(--r);
+  background: #12151c;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.q-live-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.q-live-pic img[hidden] { display: none; }
+.q-live-pct {
+  position: absolute;
+  right: 0.4rem;
+  bottom: 0.4rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.q-live-card .gen-bar-track { height: 8px; margin-top: 0.35rem; }
+.q-live-card .gen-bar-fill { transition: width 1s linear; }
+.q-live-name {
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .gen-bar-block { margin-bottom: 0.7rem; }
 .gen-bar-block:last-child { margin-bottom: 0; }
 .gen-bar-label {
