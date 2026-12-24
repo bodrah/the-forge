@@ -111,3 +111,12 @@ def _old_two_step_writer_by_default(monkeypatch):
         monkeypatch.setattr(client, "ONE_PASS_DEFAULT", False)
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def _private_live_times(tmp_path, monkeypatch):
+    """The percent learns from real pictures (data/live_times.json). Test pictures take 3 seconds: keep them out."""
+    from prompt_factory import live
+
+    monkeypatch.setattr(live, "PATH", tmp_path / "live_times.json")
+    monkeypatch.setattr(live, "_rows", None)

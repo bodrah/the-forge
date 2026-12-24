@@ -215,7 +215,7 @@ func on_progress(payload: Dictionary) -> void:
 	var done := int(payload.get("processed_images", 0))
 	_render_value = (100.0 * done / total) if total > 0 else 0.0
 	overall_meta.text = "ok %d · failed %d · skipped %d" % [int(payload.get("completed_images", 0)), int(payload.get("failed_images", 0)), int(payload.get("skipped_images", 0))]
-	if str(payload.get("run_id", "")) != "":
+	if payload.get("run_id") != null and str(payload["run_id"]) != "":
 		overall_meta.text += " · " + str(payload["run_id"])
 	var parts: PackedStringArray = []
 	if str(payload.get("current_job_id", "")) != "":
