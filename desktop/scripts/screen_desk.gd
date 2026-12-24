@@ -1234,9 +1234,7 @@ func _poll() -> void:
 		return
 	if progress.ok and typeof(progress.json) == TYPE_DICTIONARY:
 		_note_pictures(progress.json)
-		if _current == "conjure":
-			conjure.on_progress(progress.json)
-		elif _current == "queue":
+		if _current == "queue":
 			queue_panel.on_progress(progress.json)
 	# The Queue / Jail lists have their own loop (_poll_list), so a slow list
 	# never holds up the progress bar or the health line.

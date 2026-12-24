@@ -5627,7 +5627,61 @@ def create_app(config_path: str | None = None) -> FastAPI:
     # lane per render box = both boxes render at the same time.
     _vidq_state: dict = {"started": False, "n": 0, "lanes": set()}
     _vidq_meta = {"paused": False, "resume_at": None, "pause_reason": ""}
+    from prompt_factory import comfy_autostart as _autostart
+    from prompt_factory.queue import drives as _drives
+    from prompt_factory.queue import engine_back as _engine_back
+
+    def _drive_note(msg: str) -> None:
+        from prompt_factory import events as _ev
+
+        _ev.log("drive", msg)
+
+    _drive_watch = _drives.DriveWatch(_drive_note)
+    _drive_need = {"at": 0.0, "letters": []}
+
+    def _drive_gone() -> str:
+        """'D:' while a drive that renders need is missing, else ''."""
+        if time.monotonic() - _drive_need["at"] > 10 or not _drive_need["at"]:
+            try:
+                _drive_need["letters"] = _drives.letters(load_config(cfg_holder["path"]))
+            except Exception:  # noqa: BLE001
+                pass                    # settings being saved right now: keep the last answer
+            _drive_need["at"] = time.monotonic()
+        return _drive_watch.missing(_drive_need["letters"])
+
+    def _line_meta(meta: dict) -> dict:
+        """The line's state as the apps show it: waiting for a drive looks like a pause with that reason."""
+        gone = "" if meta.get("paused") else _drive_gone()
+        if gone:
+            meta.update(paused=True, resume_at=None,
+                        pause_reason=f"drive {gone} is not there, the line starts again when it is back")
+        return meta
+
     _engine_heal = {"t": 0.0}   # when the queue last tried to start a downed engine
+
+    def _own_comfy() -> str:
+        return str((cfg().get("paths") or {}).get("comfy_url") or "http://127.0.0.1:7823").rstrip("/")
+
+    def _engine_start() -> None:
+        """Start this PC's own ComfyUI: the installer's one, else the task the Restart button runs."""
+        _engine_heal["t"] = time.time()
+        state = _autostart.state(_own_comfy())
+        if state == "dead":
+            _autostart.restart(cfg())
+        if state:
+            return
+        from prompt_factory.llm import client as _llmc
+
+        _llmc._restart_engine(Path(__file__).resolve().parents[2])
+
+    def _engine_note(msg: str) -> None:
+        from prompt_factory import events as _ev
+
+        _ev.log("engine", msg)
+
+    _engine_watch = _engine_back.EngineBack(
+        lambda: (_engine_heal.update(t=time.time()), _autostart.restart(cfg())), _engine_note,
+        lambda: _autostart.state(_own_comfy()))
     # FORGE_QUEUE_FILE lets the tests keep their own queue: an app that loads the
     # live file re-saves it (paused), which is not something a test may do.
     import os as _os_q
@@ -6251,6 +6305,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return (now - _box_seen.get(box, 0) < 20 and box in _box_lists["boxes"]
                 and now - _box_lists["at"] < 600)
 
+    def _is_own_comfy(inst: dict | None) -> bool:
+        """This PC's own ComfyUI: the only one The Forge can start."""
+        return bool(inst) and not inst.get("paid") and not inst.get("agent") and (
+            str(inst.get("url") or "").rstrip("/") == _own_comfy())
+
     def _box_ask(box: str) -> None:
         """Is the box awake, and what can it make? A box that does not answer
         sits out for 30 s instead of eating every queued job."""
@@ -6264,7 +6323,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     _box_models_now()
                 if box in _box_lists["boxes"]:
                     _box_seen[box] = time.time()
+                    if _is_own_comfy(inst):
+                        _engine_watch.answered()
                     return
+            elif _is_own_comfy(inst) and time.time() - _engine_heal["t"] > 300 and _engine_watch.no_answer():
+                return                              # started again: ask it at once
         except Exception:
             pass
         _lane_health[box] = time.time()
@@ -6422,6 +6485,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
             paid = bool((me or {}).get("paid"))
             if slot > _bs.slots(me):                # fewer jobs at once than before
                 time.sleep(3.0)
+                continue
+            if _drive_gone():                       # nothing to save to: every job would fail
+                time.sleep(2.0)
                 continue
             with _vidq_lock:
                 paused = _vidq_meta["paused"]
@@ -6584,6 +6650,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
                                                        "already running"))):
                     given_back = _paid_failed(me, job, msg)
                     continue
+                # The drive left while this job was running. Not the job's
+                # fault: it keeps its place and runs again when the drive is
+                # back. A paid job is not repeated by itself, that costs money.
+                if not paid and job["status"] == "running":
+                    back = bool(_drive_gone())
+                    if not back and _drives.is_drive_fault(e) and job.get("_drive_tries", 0) < 3:
+                        job["_drive_tries"] = job.get("_drive_tries", 0) + 1     # it left and is here again
+                        back = True
+                    if back:
+                        job.update(status="queued", started=None, error=None)
+                        continue
                 # A balanced job whose box died mid-render goes BACK IN THE
                 # LINE for the other box — that is the whole point of
                 # balancing. Only connectivity-shaped failures qualify; a bad
@@ -6626,14 +6703,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
                                     "holding the line and waiting for it", job=job["id"])
                         except Exception:
                             pass
-                    # Local engine only: start it again (at most every 5 min; the
-                    # task is the same one the Restart button runs).
-                    _loc = (cfg().get("paths") or {}).get("comfy_url") or "http://127.0.0.1:7823"
-                    if _loc.rstrip("/") in msg and time.time() - _engine_heal["t"] > 300:
-                        _engine_heal["t"] = time.time()
+                    # Local engine only: start it again (at most every 5 min).
+                    if _own_comfy() in msg and time.time() - _engine_heal["t"] > 300:
                         try:
-                            from prompt_factory.llm import client as _llmc
-                            _llmc._restart_engine(Path(__file__).resolve().parents[2])
+                            _engine_start()
                         except Exception:
                             pass
                     with _vidq_lock:
@@ -6849,7 +6922,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 row = {k: v for k, v in j.items() if k != "params"}
                 row["images"] = _vidq_job_images(j)
                 jobs.append(row)
-            meta = dict(_vidq_meta)
+            meta = _line_meta(dict(_vidq_meta))
             # Pictures still to come, not rows. A running job is counted whole:
             # per-image progress is not tracked, and over-reporting by a few is
             # better than a number that silently undercounts the work left.
@@ -6948,7 +7021,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             running = sum(1 for j in _vidq if j["status"] == "running")
             failed = sum(1 for j in _vidq if j["status"] == "error")
             jailed = sum(1 for j in _vidq if j["status"] == "jailed")
-            meta = dict(_vidq_meta)
+            meta = _line_meta(dict(_vidq_meta))
         return {"paused": bool(meta.get("paused")),
                 "pause_reason": meta.get("pause_reason") or "",
                 "resume_at": meta.get("resume_at"),
@@ -6990,7 +7063,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         with _vidq_lock:
             out = _pg.page(_vidq, statuses=statuses, offset=offset, limit=limit,
                            mine=_mine, images_of=_vidq_job_images)
-            meta = dict(_vidq_meta)
+            meta = _line_meta(dict(_vidq_meta))
             if not _scope.is_owner():
                 # Say how busy the box is without saying what anyone is making.
                 meta["others_waiting"] = sum(
@@ -10432,6 +10505,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
     # ── Settings tab (The Vault) ────────────────────────
     # Editable path/url fields: dotted config.yaml key → label. Whitelist only —
     # serve.host/port stay read-only (break those and you can't reach the UI).
+    from prompt_factory import small_model as _small_model
+
     _SETTINGS_FIELDS: list[tuple[str, str, str]] = [
         ("paths.models_root", "Models root", "Shared model library root (checkpoints/, loras/, …)"),
         ("paths.comfy_url", "Image ComfyUI URL", "SwarmUI's ComfyUI backend used for image gen"),
@@ -10449,6 +10524,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
          "the driver in the state that makes later renders come out rainbow."),
         ("vram.gpu_reset.after_vram_free", "  └ after Free VRAM",
          "true/false. Bounce as part of the manual Free VRAM action."),
+        (_small_model.SETTING, "Krea 2 memory",
+         "low = the model stays small and the graphics card reads the prompt. full = the largest form."),
     ]
 
     def _cfg_get_dotted(data: dict, dotted: str):
@@ -10487,6 +10564,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "value": "" if _cfg_get_dotted(c, dotted) is None else str(_cfg_get_dotted(c, dotted)),
                 }
             )
+            if dotted == _small_model.SETTING:      # a list to pick from, not a text box
+                fields[-1].update(value=_small_model.choice(c), choices=_small_model.CHOICES)
         swarm_models = next(iter(_swarm_roots()), Path())
         info = [
             ("Config file", str(path)),
@@ -10515,6 +10594,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
         updates = {k: v for k, v in (body.values or {}).items() if k in allowed}
         if not updates:
             raise HTTPException(400, "no editable fields in payload")
+        if _small_model.SETTING in updates:
+            updates[_small_model.SETTING] = str(updates[_small_model.SETTING]).strip().lower()
+            if updates[_small_model.SETTING] not in {v for v, _ in _small_model.CHOICES}:
+                raise HTTPException(400, "Krea 2 memory is low or full")
         # rolling backup before every save so Ctrl-Z is always possible
         try:
             shutil.copy2(path, path.with_name(path.name + ".bak-settings"))
@@ -10548,7 +10631,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 _yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
                 encoding="utf-8",
             )
-        return {"ok": True, "changed": changed, "restart_required": bool(changed)}
+        return {"ok": True, "changed": changed,
+                "restart_required": any(k != _small_model.SETTING for k in changed)}
 
     # ── The Registry: friendly checkpoint names ────────────────
     @app.get("/api/checkpoints/names")

@@ -729,6 +729,7 @@ nav.tabs button.tab-settings.active .gear-ico {
 }
 .vault-pref:hover { border-color: var(--warn); box-shadow: 0 0 8px rgba(240, 180, 41, 0.4); }
 .vault-pref input { accent-color: var(--warn); }
+.vault-pref select { height: 1.35rem; min-height: 0; padding: 0 0.3rem; }
 
 /* Gallery toolbar: frozen at the top while the grid scrolls beneath it */
 /* Sticks UNDER the app header, never beneath it.

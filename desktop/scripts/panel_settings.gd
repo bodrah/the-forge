@@ -1251,7 +1251,7 @@ func _paint_system(sys: Dictionary) -> void:
 		fields.add_child(_wrap(sys.error, Art.DANGER))
 	else:
 		for field in sys.json.get("fields", []):
-			if typeof(field) != TYPE_DICTIONARY:
+			if typeof(field) != TYPE_DICTIONARY or field.has("choices"):      # those have their own list in Decrees
 				continue
 			var edit := _field(fields, str(field.get("label", field.get("key", ""))), false, 520)
 			edit.text = str(field.get("value", ""))
@@ -4849,9 +4849,50 @@ func _paint_decrees(system: Dictionary) -> void:
 	gpu.button_pressed = enabled
 	gpu.toggled.connect(_save_gpu.bind(gpu))
 	card.add_child(gpu)
-	if not system.ok:
+	if system.ok:
+		for field in _arr(system.json.get("fields", [])):
+			if typeof(field) == TYPE_DICTIONARY and field.has("choices"):
+				_choice_row(card, field)
+	else:
 		card.add_child(_wrap(str(system.error), Art.DANGER))
 	_status_line(card)
+
+
+## A setting with a list to pick from ("Krea 2 memory"). It is saved on The Forge at once.
+func _choice_row(parent: Node, field: Dictionary) -> OptionButton:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	var name_label := Label.new()
+	name_label.text = str(field.get("label", ""))
+	row.add_child(name_label)
+	var pick := OptionButton.new()
+	pick.tooltip_text = str(field.get("hint", ""))
+	for pair in _arr(field.get("choices")):
+		if typeof(pair) != TYPE_ARRAY or pair.size() < 2:
+			continue
+		pick.add_item(str(pair[1]))
+		pick.set_item_metadata(pick.item_count - 1, str(pair[0]))
+		if str(pair[0]) == str(field.get("value", "")):
+			pick.select(pick.item_count - 1)
+	pick.set_meta("saved", pick.selected)
+	pick.item_selected.connect(_save_choice.bind(str(field.get("key", "")), name_label.text, pick))
+	row.add_child(pick)
+	return pick
+
+
+func _save_choice(at: int, key: String, label: String, pick: OptionButton) -> void:
+	pick.disabled = true
+	var res: Dictionary = await ForgeApi.request("PUT", "/api/settings/system", {"values": {key: str(pick.get_item_metadata(at))}})
+	if not is_instance_valid(pick):
+		return
+	pick.disabled = false
+	if res.ok:
+		pick.set_meta("saved", at)
+	else:
+		pick.select(int(pick.get_meta("saved")))      # put it back: The Forge is the truth
+	if is_inside_tree():
+		_say("%s: %s" % [label, pick.get_item_text(at)] if res.ok else str(res.error), not res.ok)
 
 
 func _decree_box(parent: Node, label: String, key: String, default: bool, on_msg: String, off_msg: String) -> void:

@@ -32,6 +32,37 @@ def _up(url: str) -> bool:
         return False
 
 
+def state(url: str) -> str:
+    """How the ComfyUI that the installer made is doing, when `url` does not answer:
+    "dead" = its program is gone, "there" = it holds the port, "" = leave it alone
+    (it is starting, it is not ours, or autostart is off)."""
+    if os.environ.get("FORGE_NO_COMFY_AUTOSTART"):
+        return ""
+    try:
+        import psutil
+
+        info = json.loads(LAUNCH.read_text(encoding="utf-8"))
+        start = str(info.get("comfy_start") or "")
+        port = urlparse(str(info.get("comfy_url") or "http://127.0.0.1:8188")).port or 8188
+        if not start or not Path(start).is_file() or (urlparse(url).port or 80) != port:
+            return ""
+        try:
+            if time.time() - float(MARK.read_text(encoding="utf-8").strip() or 0) < START_GRACE_S:
+                return ""
+        except (OSError, ValueError):
+            pass
+        if any(c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN
+               for c in psutil.net_connections(kind="tcp")):
+            return "there"
+        folder = str(Path(start).parent.resolve()).lower()
+        for p in psutil.process_iter(["exe", "cmdline"]):
+            if (p.info["exe"] or "").lower().startswith(folder) or folder in " ".join(p.info["cmdline"] or []).lower():
+                return ""                       # it is still starting
+        return "dead"
+    except Exception:  # noqa: BLE001 - when in doubt, leave it alone
+        return ""
+
+
 def restart(cfg: dict | None = None) -> str:
     """Stop the ComfyUI the installer made, then start it again (new nodes load
     only at start). A ComfyUI that does not live in that folder is left alone."""

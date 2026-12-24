@@ -40,6 +40,12 @@ DEFAULT_VAE = "qwen_image_vae.safetensors"
 ALT_VAE = r"QwenImage\qwen_image_vae.safetensors"
 
 
+def text_encoder(clip_name: str | None) -> str:
+    """The text encoder a job gets: the picked one when it belongs to Krea 2, else the default."""
+    clip = clip_name or DEFAULT_CLIP
+    return clip if "qwen3vl" in clip.lower().replace("-", "").replace("_", "") else DEFAULT_CLIP
+
+
 def build_krea2_txt2img(
     *,
     unet_name: str,
@@ -82,9 +88,7 @@ def build_krea2_txt2img(
     # "expects 12x2560=30720 features ... but got 1024", which reads like a
     # model bug rather than the wrong file. Both names say "qwen", so only a
     # specific match is safe.
-    clip = clip_name or DEFAULT_CLIP
-    if "qwen3vl" not in clip.lower().replace("-", "").replace("_", ""):
-        clip = DEFAULT_CLIP
+    clip = text_encoder(clip_name)
     vae = vae_name or DEFAULT_VAE
     if "qwen_image" not in vae.lower().replace("-", "_"):
         vae = DEFAULT_VAE
@@ -119,7 +123,7 @@ def build_krea2_txt2img(
         "inputs": {
             "clip_name": clip,
             "type": "krea2",
-            "device": clip_device or "default",
+            "device": "cpu" if clip_device == "cpu" else "default",
         },
     }
     g["3"] = {
@@ -130,6 +134,11 @@ def build_krea2_txt2img(
     model_ref: list[Any] = ["1", 0]
     clip_ref: list[Any] = ["2", 0]
     vae_ref: list[Any] = ["3", 0]
+    if str(clip_device or "").startswith("gpu"):
+        # Under --lowvram "default" means the CPU, and a new prompt can take
+        # minutes to read there. This node is ComfyUI's own; see small_model.py.
+        g["4"] = {"class_type": "SelectCLIPDevice", "inputs": {"clip": clip_ref, "device": clip_device}}
+        clip_ref = ["4", 0]
 
     nid = 10
     for lr in loras:

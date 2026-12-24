@@ -65,9 +65,6 @@ var lora_chips: VBoxContainer
 var balance_box: CheckBox
 var jail_box: CheckBox
 var status: Label
-var bar: ProgressBar
-var preview: TextureRect
-var _idle_art: Control
 var file_dialog: FileDialog
 
 var arch_by_name: Dictionary = {}
@@ -75,8 +72,6 @@ var friendly: Dictionary = {}
 var catalog: Array = []
 var picked: Array = []
 var _filling := false
-var _preview_seq := 0
-var _preview_token := 0
 var _import_to_jail := false
 var _import_rush := false
 var _load_gen := 0
@@ -263,6 +258,7 @@ func _ready() -> void:
 	form.add_child(flags)
 	balance_box = CheckBox.new()
 	balance_box.text = "Let any free box take it"
+	balance_box.toggled.connect(func(_on): _paint_add_model())
 	flags.add_child(balance_box)
 	jail_box = CheckBox.new()
 	jail_box.text = "Park this one in jail"
@@ -328,23 +324,12 @@ func _ready() -> void:
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	form.add_child(status)
-	bar = ProgressBar.new()
-	bar.max_value = 100
-	bar.value = 0
-	bar.custom_minimum_size = Vector2(0, 18)
-	form.add_child(bar)
 
-	var preview_row := HBoxContainer.new()
-	preview_row.add_theme_constant_override("separation", 12)
-	form.add_child(preview_row)
-	_idle_art = Art.mascot(Vector2(150, 120))
-	preview_row.add_child(_idle_art)
-	preview = TextureRect.new()
-	preview.custom_minimum_size = Vector2(220, 160)
-	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	preview_row.add_child(preview)
+	var art_row := HBoxContainer.new()
+	art_row.add_theme_constant_override("separation", 12)
+	form.add_child(art_row)
+	var idle_art := Art.mascot(Vector2(150, 120))
+	art_row.add_child(idle_art)
 
 	file_dialog = FileDialog.new()
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -364,26 +349,6 @@ func _ready() -> void:
 
 func setup(owner: Control) -> void:
 	desk = owner
-
-
-func on_progress(payload: Dictionary) -> void:
-	var state := str(payload.get("status", "idle"))
-	var total := int(payload.get("total_images", 0))
-	var done := int(payload.get("processed_images", 0))
-	bar.value = (100.0 * done / total) if total > 0 else (35.0 if state == "running" else 0.0)
-	if state == "running":
-		var bits: PackedStringArray = []
-		if str(payload.get("message", "")) != "":
-			bits.append(str(payload.get("message")))
-		if str(payload.get("phase", "")) != "":
-			bits.append(str(payload.get("phase")))
-		status.text = " · ".join(bits) if bits.size() else "Working…"
-	elif state == "failed":
-		status.text = str(payload.get("last_error", payload.get("message", "Failed")))
-	var seq := int(payload.get("preview_seq", 0))
-	if state == "running" and seq > _preview_seq:
-		_preview_seq = seq
-		_load_preview(seq)
 
 
 func _labeled(parent: Node, caption: String, tip: String, control: Control) -> void:
@@ -539,9 +504,12 @@ func _set_model_busy(on: bool) -> void:
 		desk.set_tab_busy("conjure", on, "Loading models…" if on else "")
 
 
+## The box from last time is not picked again while it is switched off: a job for it would wait for ever.
+## A box that you pick yourself stays picked.
 func _fill_boxes(payload: Dictionary) -> void:
 	var current := _instance_id()
-	if current == "":
+	var by_hand := current != ""
+	if not by_hand:
 		current = str(ForgeApi.pref("instance", ""))
 	_filling = true
 	boxes.clear()
@@ -561,27 +529,39 @@ func _fill_boxes(payload: Dictionary) -> void:
 		boxes.set_item_metadata(0, "")
 		_filling = false
 		return
-	var pick := 0
+	var pick := -1
+	var spare := -1                   # the first box that works and costs nothing
 	for i in usable.size():
 		var item: Dictionary = usable[i]
+		var off := _box_is_off(item)
 		var id := str(item.get("id", ""))
 		var name := str(item.get("name", id))
 		if str(item.get("vram_gb", "")) != "":
 			name += " · %s GB" % item.get("vram_gb")
+		if off:
+			name += " · off"
 		boxes.add_item(name)
 		boxes.set_item_metadata(i, id)
-		if id == current:
+		if id == current and (by_hand or not off):
 			pick = i
-	boxes.select(pick)
+		if spare < 0 and not off and not bool(item.get("paid", false)):
+			spare = i
+	boxes.select(pick if pick >= 0 else maxi(spare, 0))
 	_filling = false
 	_paint_add_model()
 
 
-## "Add model" is for the CivitAI box only: the others use files.
+static func _box_is_off(item: Dictionary) -> bool:
+	var state = item.get("state")
+	return typeof(state) == TYPE_DICTIONARY and not bool(state.get("on", true))
+
+
+## "Add model" is for the CivitAI box only: the others use files. SFW / NSFW shows when CivitAI can get the job:
+## it is the picked box, or any free box may take it.
 func _paint_add_model() -> void:
 	var id := _instance_id()
 	add_model_btn.visible = _instances.any(func(i): return str(i.get("id", "")) == id and bool(i.get("paid", false)))
-	pay.visible = _instances.any(func(i): return bool(i.get("paid", false)))
+	pay.visible = add_model_btn.visible or (balance_box.button_pressed and _instances.any(func(i): return bool(i.get("paid", false))))
 
 
 ## How CivitAI is paid for the jobs from this page. Each job carries it; the switch on the Queue page is only for
@@ -1418,19 +1398,6 @@ func _download_catalog() -> void:
 		out.append("  %dx%d   %s" % [p[1], p[2], p[0]])
 	status.text = ""
 	_save_file("forge_model_and_lora_list.txt", "\n".join(out) + "\n")
-
-
-func _load_preview(seq: int) -> void:
-	_preview_token += 1
-	var token := _preview_token
-	var res: Dictionary = await ForgeApi.request("GET", "/api/gen/preview?seq=%d" % seq, null, true, 20.0)
-	if not is_inside_tree() or token != _preview_token or not res.ok:
-		return
-	var tex := Thumbs.decode_texture(res.bytes)
-	if tex:
-		preview.texture = tex
-		if _idle_art:
-			_idle_art.visible = false
 
 
 # ── Sampler / scheduler ──────────────────────────────────────────────────

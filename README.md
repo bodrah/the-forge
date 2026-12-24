@@ -261,6 +261,8 @@ on the **Quick Conjure** page.
 | The box **CivitAI** switched itself off. | Read the line next to it in the Queue. Out of Buzz: get more on CivitAI, then tick it again. |
 | "certificate has expired" or "CERTIFICATE_VERIFY_FAILED" | Set the PC's clock right (Windows: Settings > Time & language > Set time automatically). An antivirus that scans web traffic can also cause it. |
 | "Out of memory", or it is very slow on an 8 GB card. | Use a smaller resolution and **Images** 1. Use SDXL or SD 1.5 models, not Flux, on 8 GB. |
+| A new prompt with a Krea 2 model takes minutes before it starts. | **Settings > The Vault > Decrees > Krea 2 memory** must say **Low** (it does from the start). Then the graphics card reads the prompt when it fits there. **Full** lets the model use its largest form. |
+| ComfyUI stopped, or a USB drive with your models fell off. | Nothing to do. The line waits for the drive, and starts the ComfyUI that the installer made again by itself. |
 
 ### Start and stop by hand
 

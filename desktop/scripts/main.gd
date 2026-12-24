@@ -514,6 +514,14 @@ func _exercise_ui(desk) -> String:
 	conj.boxes.item_selected.emit(0)
 	if conj.add_model_btn.visible:
 		return "add model shows on a normal box"
+	if conj.pay.visible:
+		return "civitai choice shows on a normal box"
+	var shared_was: bool = conj.balance_box.button_pressed
+	conj.balance_box.button_pressed = true
+	var shared_shows: bool = conj.pay.visible
+	conj.balance_box.button_pressed = shared_was
+	if not shared_shows:
+		return "civitai choice does not show when any box may take it"
 	conj.boxes.select(1)
 	conj.boxes.item_selected.emit(1)
 	if not conj.add_model_btn.visible:
@@ -530,6 +538,9 @@ func _exercise_ui(desk) -> String:
 	if pay_err != "":
 		return pay_err
 	conj._filling = false
+	var box_err := _boxes_self_test(conj)
+	if box_err != "":
+		return box_err
 	var civ = preload("res://scripts/civitai_models.gd").new()
 	desk.add_child(civ)
 	var civ_err: String = civ.self_test()
@@ -612,6 +623,8 @@ func _exercise_ui(desk) -> String:
 	var cards: Array = desk.queue_panel._live_cards.values()
 	if cards.size() != 2 or not desk.queue_panel.live_row.visible or cards[0].number.text != "42%":
 		return "live pictures: cards"
+	if cards[0].pic.texture == null or not cards[0].wait.visible:
+		return "live pictures: an empty box before the first picture"
 	for i in 2:
 		var shape: Vector2 = cards[i].frame.custom_minimum_size
 		if absf(shape.x / shape.y - float(live[i].w) / live[i].h) > 0.01:
@@ -647,20 +660,8 @@ func _exercise_ui(desk) -> String:
 		return "jail move bar stayed up"
 	if desk.queue_panel.progress_label.text != render_text:
 		return "render label lost"
-	desk.conjure.on_progress({
-		"status": "running",
-		"message": "sampling",
-		"phase": "denoise",
-		"total_images": 4,
-		"processed_images": 1,
-		"preview_seq": 0,
-		"finished_images": [
-			{"rel_path": "Amber/a.png", "filename": "a.png", "v": "1"},
-			{"rel_path": "Amber/b.mp4", "filename": "b.mp4"},
-		],
-	})
-	if desk.conjure.preview.texture != null:
-		return "conjure showed a finished picture"
+	if not desk.conjure.find_children("*", "ProgressBar", true, false).is_empty():
+		return "conjure shows a progress bar"
 	desk.conjure._fill_boxes({})
 	if desk.conjure._filling:
 		return "empty box list left the form locked"
@@ -833,6 +834,14 @@ func _exercise_ui(desk) -> String:
 			return "settings hidden %s" % pane_id
 	if desk.settings_panel.pane_visible("people") or desk.settings_panel.pane_visible("storage"):
 		return "owner settings shown before the account check"
+	var memory_host := VBoxContainer.new()
+	add_child(memory_host)
+	var memory: OptionButton = desk.settings_panel._choice_row(memory_host, {"key": "krea2.memory", "label": "Krea 2 memory", "value": "low",
+		"choices": [["low", "Low (default)"], ["full", "Full"]]})
+	var memory_ok: bool = memory.item_count == 2 and memory.text == "Low (default)" and memory.get_item_metadata(1) == "full"
+	memory_host.queue_free()
+	if not memory_ok:
+		return "krea 2 memory choice"
 	desk._current = "gallery"
 	desk.gallery_panel._show_busy("Loading the gallery…")
 	if not desk._busy_bar.visible or not desk._busy_reasons.has("gallery"):
@@ -1647,3 +1656,31 @@ func _exercise_vlist(desk) -> String:
 		return "jail empty line missing"
 	print("VLIST_OK rows built: %d (list %d px high) for 24,000 jobs" % [built, int(q.list.area.size.y)])
 	return ""
+
+
+## The box from last time is not used while it is off; a box picked by hand stays.
+func _boxes_self_test(conj) -> String:
+	var was = ForgeApi.pref("instance", "")
+	var list := func(paid_on: bool) -> Dictionary:
+		return {"instances": [{"id": "box2", "name": "box2", "state": {"on": false}}, {"id": "local", "name": "PC", "state": {"on": true}},
+			{"id": "civitai", "name": "CivitAI", "paid": true, "state": {"on": paid_on}}]}
+	var err := ""
+	conj._fill_boxes({})
+	ForgeApi.set_pref("instance", "civitai")
+	conj._fill_boxes(list.call(false))
+	if conj._body_from_page("x", false).get("instance") != "local":
+		err = "a switched-off box is picked again"
+	elif conj.boxes.get_item_text(2) != "CivitAI · off" or conj.boxes.get_item_text(1) != "PC":
+		err = "box names %s / %s" % [conj.boxes.get_item_text(1), conj.boxes.get_item_text(2)]
+	conj._filling = true
+	conj.boxes.select(2)
+	conj._fill_boxes(list.call(false))
+	if err == "" and conj._instance_id() != "civitai":
+		err = "a box picked by hand did not stay"
+	conj._fill_boxes({})
+	conj._fill_boxes(list.call(true))
+	if err == "" and conj._instance_id() != "civitai":
+		err = "the box from last time is lost"
+	conj._fill_boxes({})
+	ForgeApi.set_pref("instance", was)
+	return err

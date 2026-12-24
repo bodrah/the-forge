@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from prompt_factory import small_model
 from prompt_factory.character.pack import load_pack, require_locked
 from prompt_factory.comfy.client import ComfyClient, ComfyError
 from prompt_factory.comfy.prompt_parse import parse_loras
@@ -841,7 +842,11 @@ def run_round(
                     if gen.get("use_gguf") is not None
                     else profile_defaults.get("use_gguf"),
                     "weight_dtype": gen.get("weight_dtype")
-                    or profile_defaults.get("weight_dtype"),
+                    or profile_defaults.get("weight_dtype")
+                    or small_model.weight_dtype(profile_id, checkpoint, cfg, paid=_paid),
+                    "clip_device": gen.get("clip_device")
+                    or small_model.clip_device(profile_id, gen.get("clip_name") or profile_defaults.get("clip_name"),
+                                               cfg, loras, client, paid=_paid),
                 }.items()
                 if v is not None
             }
@@ -1227,7 +1232,11 @@ def run_round(
                     if gen.get("use_gguf") is not None
                     else profile_defaults.get("use_gguf"),
                     "weight_dtype": gen.get("weight_dtype")
-                    or profile_defaults.get("weight_dtype"),
+                    or profile_defaults.get("weight_dtype")
+                    or small_model.weight_dtype(profile_id, checkpoint, cfg, paid=_paid),
+                    "clip_device": gen.get("clip_device")
+                    or small_model.clip_device(profile_id, gen.get("clip_name") or profile_defaults.get("clip_name"),
+                                               cfg, loras, client, paid=_paid),
                 }.items()
                 if v is not None
             }

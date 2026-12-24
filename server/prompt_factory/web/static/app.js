@@ -10802,7 +10802,7 @@ function _qLivePaint(items) {
     let card = old.get(key);
     if (!card) {
       card = document.createElement("div");
-      card.className = "q-live-card";
+      card.className = "q-live-card wait";                 // soft moving noise until the first half-done picture
       card.dataset.key = key;
       card.innerHTML = `<div class="q-live-pic"><img alt="" hidden /><span class="q-live-pct"></span></div>
         <div class="gen-bar-track"><div class="gen-bar-fill"></div></div><div class="q-live-name"></div>`;
@@ -10821,7 +10821,7 @@ function _qLivePaint(items) {
       const next = new Image();                            // swap only when it is loaded: no blinking
       next.onload = () => {
         const img = card.querySelector("img");
-        if (Number(card.dataset.seq) === it.seq) { img.src = next.src; img.hidden = false; }
+        if (Number(card.dataset.seq) === it.seq) { img.src = next.src; img.hidden = false; card.classList.remove("wait"); }
       };
       next.src = `/api/gen/live/picture?id=${encodeURIComponent(it.id)}&seq=${it.seq}`;
     }
@@ -13097,6 +13097,7 @@ async function loadSystemSettings() {
   try {
     const r = await api("/api/settings/system");
     box.innerHTML = (r.fields || [])
+      .filter((f) => !f.choices)          // those have their own list in Decrees
       .map(
         (f) => `<label class="sys-field" title="${escapeHtml(f.hint || "")}">${escapeHtml(f.label)}
         <input data-syskey="${escapeHtml(f.key)}" value="${escapeHtml(f.value)}" spellcheck="false" />
@@ -14131,6 +14132,35 @@ async function loadGpuBounceDecree() {
   };
 }
 loadGpuBounceDecree();
+
+// "Krea 2 memory" is saved on The Forge, so every phone and PC shares it.
+async function loadKreaMemoryDecree() {
+  const el = $("#prefKreaMemory");
+  if (!el) return;
+  try {
+    const f = ((await api("/api/settings/system")).fields || []).find((x) => x.key === "krea2.memory");
+    if (!f) return;
+    el.innerHTML = (f.choices || []).map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join("");
+    el.value = el.dataset.saved = f.value;
+    el.disabled = false;
+  } catch (_) {}
+  if (el.dataset.wired) return;
+  el.dataset.wired = "1";
+  el.onchange = async () => {
+    el.disabled = true;
+    try {
+      await api("/api/settings/system", { method: "PUT", body: JSON.stringify({ values: { "krea2.memory": el.value } }) });
+      el.dataset.saved = el.value;
+      skToast("Krea 2 memory: " + el.options[el.selectedIndex].text, "ok");
+    } catch (e) {
+      el.value = el.dataset.saved;      // put it back; the server is the truth
+      skToast("Could not save: " + e.message, "err");
+    } finally {
+      el.disabled = false;
+    }
+  };
+}
+loadKreaMemoryDecree();
 
 /* ── MAKE MY MONSTER GROW ────────────────────────────────────────────
  *
@@ -15222,7 +15252,8 @@ function qgPaintCivAdd() {
   const boxes = [...((_instAll && _instAll.instances) || []), ...((_vqData && _vqData.boxes) || [])];
   if (b) b.hidden = !(_qgView && boxes.some((i) => i.id === _qgView && i.paid));
   const w = $("#qgPayWrap");
-  if (w) { w.hidden = !boxes.some((i) => i.paid); w.style.display = w.hidden ? "none" : ""; }
+  // A box tab that is not CivitAI: the job never goes there, so no SFW / NSFW choice.
+  if (w) { w.hidden = !boxes.some((i) => i.paid && (!_qgView || i.id === _qgView)); w.style.display = w.hidden ? "none" : ""; }
 }
 
 /** How CivitAI is paid for the jobs from this page: "sfw" or "nsfw". Each job carries it; the switch on the Queue

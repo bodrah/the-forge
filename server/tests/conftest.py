@@ -120,3 +120,12 @@ def _private_live_times(tmp_path, monkeypatch):
 
     monkeypatch.setattr(live, "PATH", tmp_path / "live_times.json")
     monkeypatch.setattr(live, "_rows", None)
+
+
+@pytest.fixture(autouse=True)
+def _never_start_the_real_comfyui(tmp_path, monkeypatch):
+    """The line starts a dead ComfyUI by itself. No test may do that with the one on this PC."""
+    from prompt_factory import comfy_autostart
+
+    monkeypatch.setattr(comfy_autostart, "LAUNCH", tmp_path / "no-launch.json")
+    monkeypatch.setattr(comfy_autostart, "MARK", tmp_path / "comfy_starting.txt")
