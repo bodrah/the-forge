@@ -46,7 +46,10 @@ var live_row: HFlowContainer
 var _live_cards: Dictionary = {}    # "job/picture number" -> its card
 var _live_busy := false
 var _live_wait := 0.0
-var _progress: Dictionary = {}
+var _progress: Dictionary = {}       # what the page shows
+var _board: Dictionary = {}          # the board of the picture jobs
+var _job_now: Dictionary = {}        # the first running job of the line, of any kind
+var _live_pct: Dictionary = {}       # job id -> percent
 var _skew := 0.0
 var _sess: Dictionary = {}
 var _tick_acc := 0.0
@@ -200,6 +203,22 @@ func _process(delta: float) -> void:
 
 
 func on_progress(payload: Dictionary) -> void:
+	_board = payload
+	_show_progress()
+
+
+## The board knows only picture jobs. While another job runs (a video, an edit)
+## the page shows that job, not "Idle".
+func _show_progress() -> void:
+	if _job_now.is_empty() or str(_board.get("status", "")) == "running":
+		_paint_progress(_board)
+		return
+	_paint_progress({"status": "running", "message": str(_job_now["label"]) if _job_now.get("label") else str(_job_now.get("kind", "")),
+		"total_images": 1, "started_at": _job_now.get("started"), "current_started_at": _job_now.get("started"),
+		"job_pct": _live_pct.get(str(_job_now.get("id", ""))), "other_job": true})
+
+
+func _paint_progress(payload: Dictionary) -> void:
 	_progress = payload
 	if payload.has("now"):
 		_skew = float(payload["now"]) - Time.get_unix_time_from_system()   # server clock minus ours
@@ -213,7 +232,11 @@ func on_progress(payload: Dictionary) -> void:
 	fail_label.text = "Generation failed: " + err
 	var total := int(payload.get("total_images", 0))
 	var done := int(payload.get("processed_images", 0))
+	var part = payload.get("job_pct")      # the picture in work counts too
 	_render_value = (100.0 * done / total) if total > 0 else 0.0
+	if total > 0 and state == "running" and part != null:
+		_render_value = minf(100.0, (100.0 * done + float(part)) / total)
+	overall_meta.visible = not payload.get("other_job", false)
 	overall_meta.text = "ok %d · failed %d · skipped %d" % [int(payload.get("completed_images", 0)), int(payload.get("failed_images", 0)), int(payload.get("skipped_images", 0))]
 	if payload.get("run_id") != null and str(payload["run_id"]) != "":
 		overall_meta.text += " · " + str(payload["run_id"])
@@ -263,7 +286,7 @@ func _paint_timers() -> void:
 			_job_local_start = Time.get_unix_time_from_system()
 		t0 = _job_local_start + _skew
 	var pct = p.get("job_pct")
-	job_label.text = "Current image: " + ("working… " if pct == null else "%d%% · " % int(pct)) + fmt_duration(now_s - t0)
+	job_label.text = ("Current job: " if p.get("other_job", false) else "Current image: ") + ("working… " if pct == null else "%d%% · " % int(pct)) + fmt_duration(now_s - t0)
 
 
 ## The board's log has "HH:MM:SS Image N/total · job" the moment each image starts.
@@ -313,6 +336,11 @@ func _load_live() -> void:
 
 ## `items` from /api/gen/live: one card for each picture in the making.
 func show_live(items: Array) -> void:
+	_live_pct.clear()
+	for it in items:
+		_live_pct[str(it.get("id", ""))] = float(it.get("pct", 0.0))
+	if not _job_now.is_empty() and str(_board.get("status", "")) != "running":
+		_show_progress()
 	var gone := _live_cards.duplicate()
 	for it in items:
 		var key := "%s/%d" % [str(it.get("id", "")), int(it.get("index", 0))]   # a new picture starts a new card
@@ -417,6 +445,12 @@ func on_queue(payload: Dictionary) -> void:
 			counts[st] = int(counts.get(st, 0)) + 1
 	var waiting := int(counts.get("queued", 0))
 	var running := int(counts.get("running", 0))
+	var on_now := jobs.filter(func(j): return str(j.get("status", "")) == "running")
+	if running == 0 or not on_now.is_empty():      # a page further down the line does not hold the running row
+		var was := str(_job_now.get("id", ""))
+		_job_now = {} if on_now.is_empty() else on_now[0]
+		if was != str(_job_now.get("id", "")):
+			_show_progress()
 	var failed := int(counts.get("error", 0))
 	var jailed := int(counts.get("jailed", _meta.get("jailed", 0)))
 	var paused := bool(_meta.get("paused", false))

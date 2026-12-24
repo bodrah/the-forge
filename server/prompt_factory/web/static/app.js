@@ -4941,7 +4941,47 @@ function _genTimerPaint() {
     jn.textContent = `${p.job_pct == null ? "working…" : Math.floor(p.job_pct) + "% ·"} ${fmtDuration(nowS - t0)}`;
   }
 }
-setInterval(() => { try { _genTimerPaint(); } catch (_) {} }, 1000);
+setInterval(() => { try { _genTimerPaint(); _qPaintJob(); } catch (_) {} }, 1000);
+
+/* The board above knows only picture jobs. While another job runs (a video,
+ * an edit) it said "Idle": then this shows that job. */
+let _qJobShown = "";
+function _qPaintJob() {
+  const panel = $("#genProgressPanel");
+  if (!panel) return;
+  const board = window.__lastProgress || {};
+  const j = board.status === "running" ? null : (window.__vidq || []).find((x) => x.status === "running");
+  if (!j && !_qJobShown) return;
+  const now = (window.__qLiveItems || []).find((x) => j && x.id === j.id);
+  const pct = now ? Math.floor(now.pct) : null;
+  const what = $("#genJobNums") && $("#genJobNums").previousElementSibling;
+  const jBar = $("#genJobBar"), oBar = $("#genOverallBar");
+  if (what) what.textContent = j ? "Current job" : "Current image";
+  if (jBar) jBar.classList.toggle("indeterminate", !!j && pct == null);
+  _qJobShown = j ? j.id : "";
+  if (!j) {
+    if (board.status === "running") return;                // the board paints itself
+    panel.className = "gen-progress idle";
+    $("#genStatusLabel").textContent = "Idle";
+    $("#genStatusMsg").textContent = $("#genJobMeta").textContent = "";
+    $("#genJobNums").textContent = "—";
+    jBar.style.width = oBar.style.width = "0%";
+    return;
+  }
+  panel.className = "gen-progress running";
+  if ($("#genFailBanner")) $("#genFailBanner").hidden = true;
+  $("#genStatusLabel").textContent = "Running…";
+  $("#genStatusMsg").textContent = j.label || j.kind || "";
+  $("#genOverallNums").textContent = "0 / 1";
+  $("#genOverallMeta").textContent = "";
+  jBar.classList.remove("ok", "fail");
+  oBar.classList.remove("ok", "fail");
+  jBar.style.width = pct == null ? "35%" : pct + "%";
+  oBar.style.width = (pct || 0) + "%";
+  $("#genJobNums").textContent = (pct == null ? "working…" : pct + "% ·") +
+    (j.started ? " " + fmtDuration(Math.max(0, Date.now() / 1000 - j.started)) : "");
+  $("#genJobMeta").textContent = "";
+}
 
 function applyGenProgress(p) {
   // Publish the raw board so other panels (Quick Conjure's countdown) can read
@@ -4988,7 +5028,8 @@ function applyGenProgress(p) {
   // Overall bar
   const total = p.total_images || 0;
   const done = p.processed_images || 0;
-  const overallPct = total ? Math.min(100, Math.round((100 * done) / total)) : 0;
+  const part = status === "running" && done < total ? (p.job_pct || 0) / 100 : 0;      // the picture in work counts too
+  const overallPct = total ? Math.min(100, Math.round((100 * (done + part)) / total)) : 0;
   if ($("#genOverallNums")) {
     $("#genOverallNums").textContent = `${done} / ${total}`;
   }
@@ -10753,6 +10794,7 @@ async function _qLivePoll() {
   } finally { _qLiveBusy = false; }
 }
 function _qLivePaint(items) {
+  window.__qLiveItems = items;
   const box = $("#queueLive");
   const old = new Map([...box.children].map((el) => [el.dataset.key, el]));
   for (const it of items) {
@@ -12120,6 +12162,7 @@ async function _pollLtxProgressOnce() {
     renderQueueControl();
     try { _qPaintBoxes(); if (_qTabOpen() && (q.boxes || []).some((b) => b.paid && b.on)) _qLoadBuzz(); } catch (_) {}
     renderQueueTab();
+    try { _qPaintJob(); } catch (_) {}
     try { renderJailTab(); } catch (_) {}
     try { qgPaintBoxViews(); qgApplyBoxToCkptList(); } catch (_) {}
     // Keep the progress box counting. Its own poll only started when you pressed Run on THIS page, or when the page

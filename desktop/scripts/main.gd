@@ -619,6 +619,18 @@ func _exercise_ui(desk) -> String:
 	desk.queue_panel.show_live([])
 	if desk.queue_panel.live_row.visible or not desk.queue_panel._live_cards.is_empty():
 		return "live pictures: cards stayed"
+	desk.queue_panel.on_progress({"status": "idle", "message": "ROUND 0 done"})
+	var before: Dictionary = desk.queue_panel._job_now
+	desk.queue_panel._job_now = {"id": "a", "kind": "edit", "label": "a job", "started": Time.get_unix_time_from_system() - 65.0}
+	desk.queue_panel.show_live(live)
+	if desk.queue_panel.status_label.text != "Running…  ·  a job" or not desk.queue_panel.job_label.text.begins_with("Current job: 42% · 1m"):
+		return "a running job that is not a picture shows as %s / %s" % [desk.queue_panel.status_label.text, desk.queue_panel.job_label.text]
+	desk.queue_panel.show_live([])
+	desk.queue_panel._job_now = {}
+	desk.queue_panel._show_progress()
+	if not desk.queue_panel.status_label.text.begins_with("Idle"):
+		return "an empty line must say Idle"
+	desk.queue_panel._job_now = before
 	desk.queue_panel.on_progress({"status": "running", "total_images": 4, "processed_images": 1})
 	var render_text: String = desk.queue_panel.progress_label.text
 	desk.queue_panel._set_jail_busy(true)
