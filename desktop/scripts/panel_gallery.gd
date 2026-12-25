@@ -79,7 +79,6 @@ var _fresh: Array = []
 var _fresh_busy := false
 var _save_dialog: FileDialog
 var _pending_bytes := PackedByteArray()
-var _save_dir := ""
 
 
 func _ready() -> void:
@@ -1428,7 +1427,6 @@ func _set_download_busy(on: bool, text: String) -> void:
 func _ask_save(filename: String, bytes: PackedByteArray, title: String) -> void:
 	_pending_bytes = bytes
 	_save_dialog.title = title
-	_save_dialog.current_file = filename
 	var ext := filename.get_extension().to_lower()
 	if ext == "zip":
 		_save_dialog.filters = PackedStringArray(["*.zip ; Zip"])
@@ -1436,30 +1434,18 @@ func _ask_save(filename: String, bytes: PackedByteArray, title: String) -> void:
 		_save_dialog.filters = PackedStringArray(["*.%s ; Picture" % ext])
 	else:
 		_save_dialog.filters = PackedStringArray([])
-	var folder := _save_start_dir()
-	if folder != "":
-		_save_dialog.current_dir = folder
+	ForgeApi.aim_save(_save_dialog, filename)
 	_save_dialog.popup_centered_ratio(0.7)
-
-
-func _save_start_dir() -> String:
-	if _save_dir != "" and DirAccess.dir_exists_absolute(_save_dir):
-		return _save_dir
-	var home := OS.get_environment("HOME")
-	var downloads := home.path_join("Downloads")
-	if downloads != "" and DirAccess.dir_exists_absolute(downloads):
-		return downloads
-	return home
 
 
 func _on_save_chosen(path: String) -> void:
 	var bytes := _pending_bytes
 	_pending_bytes = PackedByteArray()
-	_save_dir = path.get_base_dir()
 	var wrote := _write_download(path, bytes)
 	_set_download_busy(false, "")
 	_saving = false
 	if wrote:
+		ForgeApi.downloaded_to(path)
 		ForgeApi.notify("Saved to %s" % path, false)
 	else:
 		ForgeApi.notify("Could not save the file.", true)

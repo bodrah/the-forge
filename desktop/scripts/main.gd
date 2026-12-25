@@ -856,6 +856,25 @@ func _exercise_ui(desk) -> String:
 		return "save dialog is not the client dialog"
 	if desk.gallery_panel._save_dialog.file_mode != FileDialog.FILE_MODE_SAVE_FILE:
 		return "save dialog is not a save box"
+	var kept := str(ForgeApi.section_pref("downloads", "folder", ""))
+	var spot := OS.get_user_data_dir().path_join("last download")
+	DirAccess.make_dir_recursive_absolute(spot)
+	desk.gallery_panel._pending_bytes = "x".to_utf8_buffer()
+	desk.gallery_panel._on_save_chosen(spot.path_join("a.png"))
+	var on_disk := ConfigFile.new()
+	on_disk.load(ForgeApi.CFG_PATH)
+	ForgeApi.aim_save(desk.gallery_panel._save_dialog, "b.png")
+	var aimed: bool = desk.gallery_panel._save_dialog.current_dir.simplify_path() == spot.simplify_path() and desk.gallery_panel._save_dialog.current_file == "b.png"
+	DirAccess.remove_absolute(spot.path_join("a.png"))
+	DirAccess.remove_absolute(spot)
+	var fallback := ForgeApi.download_dir()
+	ForgeApi.set_section_pref("downloads", "folder", kept)
+	if str(on_disk.get_value("downloads", "folder", "")) != spot:
+		return "last download folder is not kept after a restart"
+	if not aimed:
+		return "save window does not open in the last download folder"
+	if fallback != OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS):
+		return "save window without a last folder: %s" % fallback
 	var zip_headers := PackedStringArray(["Content-Disposition: attachment; filename=\"forge_selection.zip\""])
 	if desk.gallery_panel._name_from_headers(zip_headers, "x.zip") != "forge_selection.zip":
 		return "zip name"

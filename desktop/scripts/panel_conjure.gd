@@ -1323,7 +1323,7 @@ func _paint_character_hint() -> void:
 # ── Downloads: the import template, and the list of names on this Forge ──
 func _save_file(file_name: String, text: String) -> void:
 	_save_text = text
-	save_dialog.current_file = file_name
+	ForgeApi.aim_save(save_dialog, file_name)
 	save_dialog.title = "Save " + file_name
 	save_dialog.popup_centered_ratio(0.7)
 
@@ -1335,6 +1335,7 @@ func _on_save_path(path: String) -> void:
 		return
 	f.store_string(_save_text)
 	f.close()
+	ForgeApi.downloaded_to(path)
 	ForgeApi.notify("Saved %s" % path, false)
 
 

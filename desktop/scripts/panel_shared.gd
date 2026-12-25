@@ -335,7 +335,7 @@ func _download(it: Dictionary) -> void:
 		ForgeApi.notify("Download failed: %s" % res.error, true)
 		return
 	_save_bytes = res.bytes
-	_save_dialog.current_file = str(it.get("name", "shared.png"))
+	ForgeApi.aim_save(_save_dialog, str(it.get("name", "shared.png")))
 	_save_dialog.popup_centered_ratio(0.7)
 
 
@@ -346,6 +346,7 @@ func _on_save_path(path: String) -> void:
 		return
 	f.store_buffer(_save_bytes)
 	f.close()
+	ForgeApi.downloaded_to(path)
 	ForgeApi.notify("Saved %s" % path, false)
 
 

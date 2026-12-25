@@ -104,6 +104,29 @@ func set_section_pref(section: String, key: String, value) -> void:
 	_cfg.save(CFG_PATH)
 
 
+## Where the next save window opens: the folder of the last download (kept
+## after a restart), else the Downloads folder of this computer.
+func download_dir() -> String:
+	var last := str(section_pref("downloads", "folder", ""))
+	if last != "" and DirAccess.dir_exists_absolute(last):
+		return last
+	return OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+
+
+## Get a save window ready: the last folder, and this file name.
+func aim_save(dialog: FileDialog, file_name: String) -> void:
+	var folder := download_dir()
+	if folder != "":
+		dialog.current_dir = folder
+	dialog.current_file = file_name
+
+
+func downloaded_to(path: String) -> void:
+	var folder := path.get_base_dir()
+	if folder != "" and folder != str(section_pref("downloads", "folder", "")):
+		set_section_pref("downloads", "folder", folder)
+
+
 func normalize_url(raw: String) -> String:
 	var url := raw.strip_edges().trim_suffix("/")
 	if url == "":
