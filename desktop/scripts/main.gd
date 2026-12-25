@@ -623,7 +623,7 @@ func _exercise_ui(desk) -> String:
 	var cards: Array = desk.queue_panel._live_cards.values()
 	if cards.size() != 2 or not desk.queue_panel.live_row.visible or cards[0].number.text != "42%":
 		return "live pictures: cards"
-	if cards[0].pic.texture == null or not cards[0].wait.visible:
+	if cards[0].pic.texture != null or not cards[0].wait.visible:
 		return "live pictures: an empty box before the first picture"
 	for i in 2:
 		var shape: Vector2 = cards[i].frame.custom_minimum_size

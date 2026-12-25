@@ -10802,7 +10802,7 @@ function _qLivePaint(items) {
     let card = old.get(key);
     if (!card) {
       card = document.createElement("div");
-      card.className = "q-live-card wait";                 // soft moving noise until the first half-done picture
+      card.className = "q-live-card wait";                 // black until the first half-done picture
       card.dataset.key = key;
       card.innerHTML = `<div class="q-live-pic"><img alt="" hidden /><span class="q-live-pct"></span></div>
         <div class="gen-bar-track"><div class="gen-bar-fill"></div></div><div class="q-live-name"></div>`;

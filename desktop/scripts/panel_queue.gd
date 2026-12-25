@@ -46,8 +46,6 @@ var live_row: HFlowContainer
 var _live_cards: Dictionary = {}    # "job/picture number" -> its card
 var _live_busy := false
 var _live_wait := 0.0
-var _fuzz: Array = []                # soft moving noise: a card shows it until its first half-done picture is there
-var _fuzz_acc := 0.0
 var _progress: Dictionary = {}       # what the page shows
 var _board: Dictionary = {}          # the board of the picture jobs
 var _job_now: Dictionary = {}        # the first running job of the line, of any kind
@@ -200,12 +198,6 @@ func _process(delta: float) -> void:
 		_live_wait -= 1.0
 		if _live_wait <= 0.0 and (live_row.visible or str(_progress.get("status", "")) == "running"):
 			_load_live()
-	_fuzz_acc += delta
-	if _fuzz_acc >= 0.15:
-		_fuzz_acc = 0.0
-		for card in _live_cards.values():
-			if card.wait.visible:
-				card.pic.texture = _next_fuzz()
 	for card in _live_cards.values():      # the bar glides to the newest percent
 		card.bar.value = move_toward(card.bar.value, card.pct, delta * maxf(2.0, absf(card.pct - card.bar.value) * 2.0))
 
@@ -386,11 +378,14 @@ func _live_card() -> Dictionary:
 	var frame := Panel.new()
 	frame.clip_contents = true
 	root.add_child(frame)
+	var black := ColorRect.new()         # until the first half-done picture is there
+	black.color = Color.BLACK
+	black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.add_child(black)
 	var pic := TextureRect.new()
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	pic.set_anchors_preset(Control.PRESET_FULL_RECT)
-	pic.texture = _next_fuzz()
 	frame.add_child(pic)
 	var wait := Label.new()
 	wait.text = "Getting ready…"
@@ -421,19 +416,6 @@ func _live_card() -> Dictionary:
 	name_label.add_theme_font_size_override("font_size", 12)
 	root.add_child(name_label)
 	return {"root": root, "frame": frame, "pic": pic, "number": number, "bar": line, "name": name_label, "wait": wait, "pct": 0.0, "seq": 0}
-
-
-func _next_fuzz() -> Texture2D:
-	if _fuzz.is_empty():
-		var dice := RandomNumberGenerator.new()
-		for i in 5:
-			var img := Image.create(36, 46, false, Image.FORMAT_RGB8)
-			for y in 46:
-				for x in 36:
-					img.set_pixel(x, y, Color(dice.randf_range(0.1, 0.55), dice.randf_range(0.08, 0.45), dice.randf_range(0.15, 0.6)))
-			_fuzz.append(ImageTexture.create_from_image(img))
-	_fuzz.append(_fuzz.pop_front())
-	return _fuzz[0]
 
 
 func _load_live_picture(card: Dictionary, id: String, seq: int) -> void:
