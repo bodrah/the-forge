@@ -239,9 +239,26 @@ def run_round(
     try:
         from prompt_factory.gen_progress import board_for as _board_for
 
-        _BOARD = _board_for(str(cfg.get("_lane") or ""))
+        _BOARD = cfg.get("_seat") or _board_for(str(cfg.get("_lane") or ""))
     except Exception:
         _BOARD = None  # type: ignore
+
+    # Set only by the line, for this PC's own ComfyUI (queue/ahead.py).
+    _turn = cfg.get("_turn")
+
+    def _engine_is_free() -> None:
+        """The picture is drawn. Is that all this job needs from ComfyUI? Then
+        the next job may start now, and this one is saved meanwhile."""
+        if _turn is None or force_unload:
+            return
+        try:
+            from prompt_factory.detail.face_redraw import load_face_redraw_state
+
+            if load_face_redraw_state(cfg).get("enabled"):
+                return                      # ComfyUI still has to repaint the face
+        except Exception:                   # noqa: BLE001 - not sure: keep it
+            return
+        _turn.drawn()
 
     char_path = Path(cfg["paths"]["character_file"])
     if not char_path.is_file():
@@ -851,6 +868,8 @@ def run_round(
                 if v is not None
             }
             try:
+                if _turn is not None:
+                    _turn.start()
                 if _BOARD is not None and _BOARD.cancel_requested():
                     raise ComfyError("cancelled by user")
                 if _BOARD is not None:
@@ -1267,6 +1286,9 @@ def run_round(
                 profile_opts=profile_opts,
             )
             try:
+                # Everything slow is done. From here on the job uses ComfyUI.
+                if _turn is not None:
+                    _turn.start()
                 if _BOARD is not None and _BOARD.cancel_requested():
                     raise ComfyError("cancelled by user")
                 if _BOARD is not None:
@@ -1338,6 +1360,7 @@ def run_round(
                         client.stop_progress_listen()
                     except Exception:
                         pass
+                _engine_is_free()
                 if _BOARD is not None:
                     try:
                         _BOARD.set_phase("save", "Saving WebP…")
@@ -1512,7 +1535,8 @@ def run_round(
     save_jobs(jobs_path, jobs)
 
     # Outline §5 — free VRAM after generate stage (mandatory below threshold)
-    if not dry_run and not _paid:
+    # (never when the next job is already drawn: it would lose its model)
+    if not dry_run and not _paid and not (_turn is not None and _turn.state == "drawn"):
         try:
             from prompt_factory.resources import sample_resources
             from prompt_factory.vram import comfy_free_memory, should_force_unload

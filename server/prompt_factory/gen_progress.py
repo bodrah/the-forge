@@ -342,8 +342,12 @@ class GenProgress:
         label: str | None = None,
         face_redraw: bool = False,
         version: str | int | None = None,
+        late: bool = False,
     ) -> None:
         """Register a finished still for the preview pane.
+
+        ``late``: the picture of the job BEFORE the one on this board (it was
+        saved while ComfyUI already drew the next one, see queue/ahead.py).
 
         ``path`` should be the final file shown to the user: post face-redraw
         when redraw applied, otherwise the plain gen WebP.
@@ -352,8 +356,9 @@ class GenProgress:
         if live is not None:
             live.done()
         with self._lock:
-            self._state.completed_images += 1
-            self._state.current_step = self._state.current_step_max or self._state.current_step
+            if not late:
+                self._state.completed_images += 1
+                self._state.current_step = self._state.current_step_max or self._state.current_step
             jid = job_id if job_id is not None else self._state.current_job_id
             seed = (
                 int(seed_index)
@@ -453,6 +458,18 @@ class GenProgress:
                 self._append_log(f"ERROR {error}")
             if status == "failed" and not self._state.last_error:
                 self._state.last_error = summary or "Generation failed"
+
+    def leave_early(self) -> None:
+        """The picture is drawn and is saved in the background: the board is free
+        for the next job (queue/ahead.py)."""
+        with self._lock:
+            self._state.completed_images += 1
+            self.finish(status="done")
+
+    def finish_if_free(self, **k: Any) -> None:
+        with self._lock:
+            if self._state.status != "running":
+                self.finish(**k)
 
     def bind_worker(self, t: threading.Thread) -> None:
         self._worker = t

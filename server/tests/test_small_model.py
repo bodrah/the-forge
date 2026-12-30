@@ -156,6 +156,29 @@ def test_the_card_is_asked_once_in_ten_minutes(reader):
     assert sm.clip_device("krea2", None, reader.cfg, [], e) == "gpu:0" and e.asked == 1
 
 
+def test_a_busy_comfyui_does_not_send_the_prompt_to_the_processor(reader, monkeypatch):
+    """The next picture is made ready while ComfyUI draws, and then it may answer too late."""
+    monkeypatch.setattr(sm, "_has_it", set())
+
+    class Busy(Engine):
+        base_url, busy = "http://127.0.0.1:7823", False
+
+        def system_stats(self):
+            if self.busy:
+                raise TimeoutError("busy")
+            return super().system_stats()
+
+        def has_node(self, name):
+            return not self.busy and super().has_node(name)
+
+    e = Busy()
+    assert reader(engine=e) == "gpu:0"
+    e.busy = True
+    monkeypatch.setitem(sm._card, "at", sm._card["at"] - 601)       # its answer is old: it is asked again
+    assert sm.clip_device("krea2", None, reader.cfg, [], e) == "gpu:0"
+    assert reader(engine=e) is None                                 # never answered: as before
+
+
 @pytest.mark.parametrize("device", ["gpu:0", None, "default", "cpu"])
 def test_the_job_has_the_node_only_for_the_graphics_chip(device):
     from prompt_factory.comfy.graphs import build_profile_workflow

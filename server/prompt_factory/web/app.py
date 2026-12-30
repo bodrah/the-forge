@@ -2468,12 +2468,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     def _execute_img(
         body: RunBody, jobs_path_override: str | None = None,
-        instance: str | None = None,
+        instance: str | None = None, turn: Any = None,
     ) -> dict:
         """One full image run (rounds, transmute fallback, redraws). Called by
         the shared queue worker. ``jobs_path_override`` points at the per-job
         SNAPSHOT taken at queue time, so prompts edited/transmuted after
-        queueing never leak into an already-queued job."""
+        queueing never leak into an already-queued job. ``turn``: when it may
+        use ComfyUI (queue/ahead.py)."""
         import threading
 
         import copy
@@ -2527,7 +2528,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
         try:
             from prompt_factory.comfy.discover import ensure_comfy_url
 
-            heal = {} if c.get("_paid") else ensure_comfy_url(c, persist=True)
+            # (Made ready while ComfyUI draws: it is there, and a slow answer
+            # must not look like "it moved to another port".)
+            heal = {} if c.get("_paid") or (turn is not None and turn.waiting) else ensure_comfy_url(c, persist=True)
             if heal.get("url"):
                 c.setdefault("paths", {})["comfy_url"] = heal["url"]
         except Exception:
@@ -2691,26 +2694,38 @@ def create_app(config_path: str | None = None) -> FastAPI:
         # "cancelled before any round started". A cancel may only apply to
         # runs alive when it was pressed — so before starting, wipe the flag
         # from every board that is not actually running right now.
-        for _b in _all_boards().values():
-            if _b.cancel_requested() and not _b.is_running():
-                _b.clear_cancel()
-
         lane = str(instance or "")
         c["_lane"] = lane
         board = _board_for(lane)
-        token = board.begin(
-            total_images=total_images,
-            rounds_total=n_rounds,
-            run_id=run_id,
-            message=f"Queued {total_images} image(s) across {n_rounds} round(s)…",
-            wait_secs=1,   # same-box reuse only: waits forever, never fails
-        )
-        board.bind_worker(threading.current_thread())
+        token = ""
+
+        def _begin(real=board) -> None:
+            nonlocal token
+            for _b in _all_boards().values():
+                if _b.cancel_requested() and not _b.is_running():
+                    _b.clear_cancel()
+            token = real.begin(
+                total_images=total_images,
+                rounds_total=n_rounds,
+                run_id=run_id,
+                message=f"Queued {total_images} image(s) across {n_rounds} round(s)…",
+                wait_secs=1,   # same-box reuse only: waits forever, never fails
+            )
+            real.bind_worker(threading.current_thread())
+
+        if turn is None:
+            _begin()
+        else:
+            # The box's board belongs to the job that uses ComfyUI.
+            board = c["_seat"] = turn.sit_on(board, _begin)
+            c["_turn"] = turn
         try:
             result = _run()
             failed = int(result.get("failed") or 0)
             generated = int(result.get("generated") or 0)
-            if board.cancel_requested() or BOARD.cancel_requested():
+            # (A picture that is drawn already: this Cancel is for the next one.)
+            if board.cancel_requested() or (
+                    BOARD.cancel_requested() and not (turn is not None and turn.state == "drawn")):
                 board.finish(status="cancelled", summary=result.get("summary") or "Cancelled")
             elif failed and not generated:
                 board.finish(
@@ -5629,6 +5644,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
     _vidq_meta = {"paused": False, "resume_at": None, "pause_reason": ""}
     from prompt_factory import comfy_autostart as _autostart
     from prompt_factory.queue import drives as _drives
+    from prompt_factory import instances as _instances
+    from prompt_factory.queue import ahead as _ahead
     from prompt_factory.queue import engine_back as _engine_back
 
     def _drive_note(msg: str) -> None:
@@ -5659,8 +5676,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     _engine_heal = {"t": 0.0}   # when the queue last tried to start a downed engine
 
-    def _own_comfy() -> str:
-        return str((cfg().get("paths") or {}).get("comfy_url") or "http://127.0.0.1:7823").rstrip("/")
+    def _own_comfy(c: dict | None = None) -> str:
+        return str(((c or cfg()).get("paths") or {}).get("comfy_url") or "http://127.0.0.1:7823").rstrip("/")
 
     def _engine_start() -> None:
         """Start this PC's own ComfyUI: the installer's one, else the task the Restart button runs."""
@@ -5917,8 +5934,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         from prompt_factory import box_state as _bs
         from prompt_factory import instances as _inst
 
+        # This PC's own box has a second worker, but one Gate (queue/ahead.py).
+        c = cfg()
         return [i["id"] if n == 0 else f"{i['id']}#{n + 1}"
-                for i in _inst.load(cfg()) if i["enabled"] for n in range(_bs.slots(i))]
+                for i in _inst.load(c) if i["enabled"]
+                for n in range(_bs.slots(i) + (1 if _is_own_comfy(i, c) else 0))]
 
     def _vidq_ensure_lanes_locked() -> None:
         """Start a worker per box. Caller holds _vidq_lock.
@@ -6305,10 +6325,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return (now - _box_seen.get(box, 0) < 20 and box in _box_lists["boxes"]
                 and now - _box_lists["at"] < 600)
 
-    def _is_own_comfy(inst: dict | None) -> bool:
+    def _is_own_comfy(inst: dict | None, c: dict | None = None) -> bool:
         """This PC's own ComfyUI: the only one The Forge can start."""
         return bool(inst) and not inst.get("paid") and not inst.get("agent") and (
-            str(inst.get("url") or "").rstrip("/") == _own_comfy())
+            str(inst.get("url") or "").rstrip("/") == _own_comfy(c))
 
     def _box_ask(box: str) -> None:
         """Is the box awake, and what can it make? A box that does not answer
@@ -6472,18 +6492,75 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 pass
             time.sleep(secs)
 
+    _gates: dict[str, Any] = {}         # box -> who may use its ComfyUI (queue/ahead.py)
+    _turns: dict[str, Any] = {}         # job id -> its Turn
+
+    def _vidq_next_locked(lane: str, me: dict | None) -> dict | None:
+        """The next job for this box: its own first, else one from the shared
+        line. Caller holds _vidq_lock. Changes nothing."""
+        job = next((j for j in _vidq if j["status"] == "queued" and _lane_of(j) == lane), None)
+        if job is None and time.time() - _lane_health.get(lane, 0) >= 30:
+            job = next((j for j in _vidq if j["status"] == "queued" and j.get("instance") == "auto"
+                        and _lane_can(me, j)), None)
+        return job
+
+    def _vidq_ahead_locked(lane: str, me: dict | None, others: list[dict], skip: str) -> dict | None:
+        """The job to make ready while `others` still run on this box, or None."""
+        turns = [_turns.get(o["id"]) for o in others]
+        if any(t is None or not t.one for t in turns):
+            return None
+        busy = [t.job for t in turns if t.state != "drawn"]
+        if len(busy) > 1 or any((_live.percent_of(o["id"]) or 0.0) < _ahead.READY_AT for o in busy):
+            return None
+        job = _vidq_next_locked(lane, me)
+        if job is not None and job.get("instance") == "auto" and lane not in _box_lists["boxes"]:
+            return None                             # which models this box has is not known yet
+        if (job is None or job["id"] == skip or _vidq_job_images(job) != 1
+                or not _ahead.may_follow(job, others[-1])):
+            return None
+        return job
+
+    def _vidq_claim_ahead(lane: str, turn: Any, sig: str) -> bool:
+        """ComfyUI is free. Is this job still the next one? Then it starts now."""
+        me, job = _box_now(lane), turn.job
+        if _box_off(me) or _drive_gone() or not _ahead.is_on():
+            return False
+        with _vidq_lock:
+            if (_vidq_meta["paused"] or _vidq_next_locked(lane, me) is not job
+                    or _ahead.signature(job) != sig):
+                return False
+            if job.get("instance") == "auto":
+                job["instance"] = lane
+                job["balanced"] = True
+            job["status"] = "running"
+            job["started"] = time.time()
+            _turns[job["id"]] = turn
+            _vidq_save_locked()
+        _live_start(job, lane)
+        return True
+
     def _vidq_loop(lane: str = "") -> None:
-        """One worker per render box (the CivitAI box has one per job at once).
+        """One worker per render box (the CivitAI box has one per job at once,
+        this PC's box has two: one draws, the other saves or makes ready).
         Serves only jobs assigned to its box, so boxes run in parallel instead
         of taking turns."""
         from prompt_factory import box_state as _bs
 
         worker, lane = lane, _bs.base_id(lane)      # "civitai#2" works for box "civitai"
         slot = int(worker.partition("#")[2] or 1)
+        turn: Any = None
+        skip = ""                                   # could not be made ready: it goes the normal way
         while True:
-            me = _box_now(lane)
+            if turn is not None:                    # all of the last job is over, also what came after it
+                turn.end()
+                if _turns.get(turn.job["id"]) is turn:
+                    del _turns[turn.job["id"]]
+                turn = None
+            _c = cfg()
+            me = _instances.by_id(_c, lane)
             paid = bool((me or {}).get("paid"))
-            if slot > _bs.slots(me):                # fewer jobs at once than before
+            pair = _is_own_comfy(me, _c)         # this box has two workers
+            if slot > _bs.slots(me) + (1 if pair and _ahead.is_on() else 0):     # fewer jobs at once than before
                 time.sleep(3.0)
                 continue
             if _drive_gone():                       # nothing to save to: every job would fail
@@ -6520,8 +6597,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     only_vprompt = True
             job = None
             ask_first = False
+            ahead = False
             with _vidq_lock:
-                if only_vprompt:
+                others = [j for j in _vidq if j["status"] == "running" and _lane_of(j) == lane] if pair else []
+                if others:
+                    # The other worker is busy. A picture may be made ready, nothing more.
+                    if _ahead.is_on() and not only_vprompt:
+                        job = _vidq_ahead_locked(lane, me, others, skip)
+                        ahead = job is not None
+                elif pair and slot > 1:
+                    pass                    # nothing runs: the first worker begins (and wakes ComfyUI, once)
+                elif only_vprompt:
                     job = next(
                         (j for j in _vidq
                          if j["status"] == "queued" and j["kind"] == "vprompt"
@@ -6553,7 +6639,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         if job is not None:
                             job["instance"] = lane
                             job["balanced"] = True
-                if job:
+                if job and not ahead:
                     job["status"] = "running"
                     job["started"] = time.time()
                     if paid:
@@ -6588,8 +6674,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
             _md.current_job.set(job["id"])
             _md_hits: list = []
             _md.job_hits.set(_md_hits)
+            if pair:
+                _sig = _ahead.signature(job) if ahead else ""
+                turn = _ahead.Turn(
+                    _gates.setdefault(lane, _ahead.Gate()), job,
+                    one=job["kind"] == "img" and _vidq_job_images(job) == 1
+                    and not int(me.get("cooldown_every") or 0),
+                    claim=(lambda t, s=_sig: _vidq_claim_ahead(lane, t, s)) if ahead else None,
+                    drawn=_live.drawn)
+                if not ahead:
+                    turn.start()
+                    _turns[job["id"]] = turn
             try:
-                _live_start(job, worker if paid else _lane_of(job))
+                if not ahead:
+                    _live_start(job, worker if paid else _lane_of(job))
                 if job["kind"] == "t2v":
                     p = job["params"]
                     _t2v_worker(
@@ -6610,13 +6708,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
                         no = _paid_refuses(me, job)
                         if no:
                             raise RuntimeError(_marks.mark("refused", no))
-                    if job.get("balanced") or paid:
+                    if job.get("balanced") or paid or (ahead and job.get("instance") == "auto"):
                         run_body = _body_for_box(run_body, lane)
-                    job["result"] = _execute_img(
+                    _res = _execute_img(
                         run_body,
                         jobs_path_override=job["params"].get("jobs_path"),
-                        instance=worker if paid else _lane_of(job),
+                        instance=worker if paid else lane if ahead else _lane_of(job),
+                        turn=turn,
                     )
+                    if turn is not None and turn.waiting:
+                        skip = job["id"]            # it ended before it asked for ComfyUI: not made
+                        raise _ahead.NotNow(skip)
+                    job["result"] = _res
                     if paid:
                         _paid_bad.pop(lane, None)       # it works again
                     # Every picture failed because something is missing: that is a
@@ -6640,8 +6743,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 job["ended"] = time.time()   # batch stats: the clock stops here
                 _batch_record(job)
                 _sess_on_done(job)
+            except _ahead.NotNow:
+                given_back = True                   # it never left the line: nothing to undo
+                continue
             except Exception as e:
                 msg = str(e)
+                if turn is not None and turn.waiting:
+                    # Only making it ready went wrong. The job is untouched, and
+                    # ComfyUI (it draws another picture now) must be left alone.
+                    given_back = True
+                    skip = job["id"]
+                    print(f"[ahead] {skip} goes the normal way: {msg[:200]}", flush=True)
+                    continue
                 # CivitAI box: what went wrong THERE is handled there. A fault in
                 # the job itself is an error here, as on any other box.
                 if paid and job["kind"] == "img" and (

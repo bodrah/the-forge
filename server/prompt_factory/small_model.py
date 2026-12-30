@@ -27,6 +27,7 @@ CHOICES = [["low", "Low (default)"], ["full", "Full"]]
 SMALL = "fp8_e4m3fn"
 KREA2 = ("krea2", "k2", "kroma", "chimera")
 _seen: dict[tuple[str, int, int], bool] = {}
+_has_it: set[str] = set()           # ComfyUI addresses that said yes to SelectCLIPDevice
 _card: dict[str, Any] = {"at": 0.0, "url": "", "room": 0}
 
 
@@ -114,7 +115,12 @@ def _changes_the_text_reader(name: str, cfg: dict[str, Any]) -> bool:
 def _room_on_card(client: Any, url: str) -> int:
     """Bytes of memory on the card, but only when ComfyUI reads prompts on the CPU to save it. Else 0."""
     if _card["url"] != url or time.monotonic() - _card["at"] > 600 or not _card["at"]:
-        d = client.system_stats() or {}
+        try:
+            d = client.system_stats() or {}
+        except Exception:                    # it draws another picture now and is slow to answer
+            if _card["url"] == url and _card["at"]:
+                return _card["room"]         # the card is still the same one
+            raise
         argv = " ".join(str(a) for a in (d.get("system") or {}).get("argv") or [])
         cards = d.get("devices") or []
         saves = re.search(r"--(lowvram|novram)\b", argv) is not None
@@ -139,6 +145,15 @@ def clip_device(profile_id: str | None, clip: str | None, cfg: dict[str, Any], l
             return None                      # it would not fit next to its working space
         if any(_changes_the_text_reader(str(lr.name), cfg) for lr in loras or []):
             return None
-        return "gpu:0" if client.has_node("SelectCLIPDevice") else None
+        # A yes is remembered: this is asked while ComfyUI draws the picture before,
+        # and an answer that comes too late would put the prompt on the slow CPU.
+        url = str(getattr(client, "base_url", "") or "")
+        if url and url in _has_it:
+            return "gpu:0"
+        if not client.has_node("SelectCLIPDevice"):
+            return None
+        if url:
+            _has_it.add(url)
+        return "gpu:0"
     except Exception:  # noqa: BLE001 - never a reason to lose a picture
         return None

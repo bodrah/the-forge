@@ -283,6 +283,20 @@ def frame(job_id: str) -> tuple[bytes | None, str]:
         return (x.frame, x.mime) if x else (None, "")
 
 
+def drawn() -> None:
+    """ComfyUI is done with this thread's picture; only the save is left."""
+    live = current()
+    if live is not None:
+        live.done()
+        stop(True)
+
+
+def percent_of(job_id: str) -> float | None:
+    with _lock:
+        x = _items.get(str(job_id))
+        return x.percent() if x else None
+
+
 def percent_for(lane: str | None) -> float | None:
     with _lock:
         for x in _items.values():
