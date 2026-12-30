@@ -6520,6 +6520,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return None
         return job
 
+    def _vidq_drawn(job: dict) -> None:
+        """ComfyUI is done with this job, it is only saved now: the row in the
+        Queue says "saving", not "rendering"."""
+        _live.drawn()
+        with _vidq_lock:
+            job["saving"] = True
+        from prompt_factory import push as _push
+
+        _push.publish("queue")
+
     def _vidq_claim_ahead(lane: str, turn: Any, sig: str) -> bool:
         """ComfyUI is free. Is this job still the next one? Then it starts now."""
         me, job = _box_now(lane), turn.job
@@ -6534,6 +6544,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 job["balanced"] = True
             job["status"] = "running"
             job["started"] = time.time()
+            job.pop("saving", None)
             _turns[job["id"]] = turn
             _vidq_save_locked()
         _live_start(job, lane)
@@ -6553,6 +6564,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         while True:
             if turn is not None:                    # all of the last job is over, also what came after it
                 turn.end()
+                with _vidq_lock:
+                    turn.job.pop("saving", None)
                 if _turns.get(turn.job["id"]) is turn:
                     del _turns[turn.job["id"]]
                 turn = None
@@ -6642,6 +6655,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 if job and not ahead:
                     job["status"] = "running"
                     job["started"] = time.time()
+                    job.pop("saving", None)
                     if paid:
                         job["board"] = worker
                     _vidq_save_locked()
@@ -6681,7 +6695,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     one=job["kind"] == "img" and _vidq_job_images(job) == 1
                     and not int(me.get("cooldown_every") or 0),
                     claim=(lambda t, s=_sig: _vidq_claim_ahead(lane, t, s)) if ahead else None,
-                    drawn=_live.drawn)
+                    drawn=lambda j=job: _vidq_drawn(j))
                 if not ahead:
                     turn.start()
                     _turns[job["id"]] = turn

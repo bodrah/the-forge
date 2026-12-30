@@ -11136,7 +11136,10 @@ function _qRowHtml(x) {
   const lane = (_vqMulti && j.instance && _vqLanes[j.instance])
     ? `<span class="vq-lane">${escapeHtml(_vqLanes[j.instance])}</span>` : "";
   let state, btn;
-  if (j.status === "running") {
+  if (j.status === "running" && j.saving) {
+    state = '<span style="color:var(--accent)">💾 saving</span>';
+    btn = "";                 // Cancel would stop the picture that is drawn now, not this one
+  } else if (j.status === "running") {
     state = '<span style="color:var(--accent)">⚡ rendering</span>';
     btn = `<button type="button" class="danger q-btn" data-id="${escapeHtml(j.id)}" data-act="cancel">🛑 Cancel</button>`;
   } else if (j.status === "queued") {
@@ -11728,11 +11731,11 @@ function renderVidQueue() {
       let state, x;
       if (j.status === "running") {
         // Qwen prompt jobs write text, they don't render pixels.
-        state = j.kind === "vprompt" ? "⚡ generating" : "⚡ rendering";
+        state = j.kind === "vprompt" ? "⚡ generating" : j.saving ? "💾 saving" : "⚡ rendering";
         // The running job cannot be "removed" (the API 409s) — it must be
         // cancelled. Routed through skCancelGuard so it needs the slide,
         // same as the main Cancel button.
-        x = ` <button type="button" class="vq-x vq-x-run" data-id="${escapeHtml(j.id)}" data-act="cancel" data-kind="${escapeHtml(j.kind || "")}" title="Cancel this running job">✖</button>`;
+        x = j.saving ? "" : ` <button type="button" class="vq-x vq-x-run" data-id="${escapeHtml(j.id)}" data-act="cancel" data-kind="${escapeHtml(j.kind || "")}" title="Cancel this running job">✖</button>`;
       } else if (j.status === "queued") {
         state = "queued #" + pos;
         x = ` <button type="button" class="vq-x" data-id="${escapeHtml(j.id)}" data-act="remove" title="Remove from queue">✖</button>`;

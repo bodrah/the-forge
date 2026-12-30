@@ -459,6 +459,10 @@ func on_queue(payload: Dictionary) -> void:
 	var waiting := int(counts.get("queued", 0))
 	var running := int(counts.get("running", 0))
 	var on_now := jobs.filter(func(j): return str(j.get("status", "")) == "running")
+	var drawing := on_now.filter(func(j): return not bool(j.get("saving", false)))
+	var saving := on_now.size() - drawing.size()       # drawn already, the next picture has the box
+	if not drawing.is_empty():
+		on_now = drawing
 	if running == 0 or not on_now.is_empty():      # a page further down the line does not hold the running row
 		var was := str(_job_now.get("id", ""))
 		_job_now = {} if on_now.is_empty() else on_now[0]
@@ -467,7 +471,7 @@ func on_queue(payload: Dictionary) -> void:
 	var failed := int(counts.get("error", 0))
 	var jailed := int(counts.get("jailed", _meta.get("jailed", 0)))
 	var paused := bool(_meta.get("paused", false))
-	summary.text = "%d running · %s waiting" % [running, _n(waiting)]
+	summary.text = "%d running · %s%s waiting" % [maxi(0, running - saving), "%d saving · " % saving if saving else "", _n(waiting)]
 	if failed:
 		summary.text += " · %d failed" % failed
 	if jailed:
@@ -483,7 +487,7 @@ func on_queue(payload: Dictionary) -> void:
 	var off := int(payload.get("offset", 0)) if paged else 0
 	var sig := "%d|%d|" % [off, _total]
 	for job in jobs:
-		sig += "%s:%s:%s:%s|" % [job.get("id", ""), job.get("status", ""), job.get("error", ""), job.get("place", "")]
+		sig += "%s:%s:%s:%s:%s|" % [job.get("id", ""), job.get("status", ""), job.get("error", ""), job.get("place", ""), job.get("saving", "")]
 	if sig != _sig:
 		_sig = sig
 		_win_offset = off
@@ -677,7 +681,7 @@ func _build_row(job: Dictionary) -> Control:
 	state_label.custom_minimum_size = Vector2(140, 0)
 	state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if state == "running":
-		state_label.text = "rendering"
+		state_label.text = "saving" if bool(job.get("saving", false)) else "rendering"
 		state_label.add_theme_color_override("font_color", Art.WARN)
 	elif state == "queued":
 		state_label.text = ("waiting #%d" % place) if place > 0 else "waiting"
@@ -689,7 +693,8 @@ func _build_row(job: Dictionary) -> Control:
 		state_label.add_theme_color_override("font_color", Art.DANGER)
 	line.add_child(state_label)
 	if state == "running":
-		line.add_child(_action("Cancel", _cancel_running))
+		if not bool(job.get("saving", false)):      # Cancel would stop the picture that is drawn now, not this one
+			line.add_child(_action("Cancel", _cancel_running))
 	elif state == "queued":
 		# Move: type a place (1 = next up) and press Enter, or send it to the top.
 		var move := LineEdit.new()

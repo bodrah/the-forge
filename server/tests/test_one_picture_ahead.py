@@ -308,6 +308,27 @@ def test_comfyui_gets_the_next_picture_at_once(rig):
     assert len(shown) == len(set(shown)) == 4 and not p["is_running"]
 
 
+def test_the_queue_says_saving_and_not_rendering(rig):
+    a, b = rig.put("one", "two")
+    rig.go()
+    seen = {a: [], b: []}
+
+    def look():
+        for i, j in rig.jobs().items():
+            now = "saving" if j["status"] == "running" and j.get("saving") else j["status"]
+            if i in seen and (not seen[i] or seen[i][-1] != now):
+                seen[i].append(now)
+        page = rig.c.get("/api/video/queue/page").json()["jobs"]           # what the desktop app asks for
+        seen.setdefault("page", []).append([(j["id"], bool(j.get("saving"))) for j in page if j["status"] == "running"])
+        return all_are(rig, [a, b])()
+
+    until(look, 30)
+    assert seen[a] == seen[b] == ["queued", "running", "saving", "done"], seen
+    assert [(a, True), (b, False)] in seen["page"]
+    time.sleep(2)
+    assert not any("saving" in j for j in rig.jobs().values())
+
+
 def test_the_off_switch_brings_the_old_way_back(rig):
     ahead.OFF.write_text("", encoding="utf-8")
     ids = rig.put("one", "two", "three")

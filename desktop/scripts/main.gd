@@ -632,6 +632,10 @@ func _exercise_ui(desk) -> String:
 	desk.queue_panel.show_live([])
 	if desk.queue_panel.live_row.visible or not desk.queue_panel._live_cards.is_empty():
 		return "live pictures: cards stayed"
+	desk.queue_panel.on_queue({"jobs": [{"id": "sv", "status": "running", "saving": true, "label": "x"}, {"id": "dr", "status": "running", "label": "y"}], "total": 2, "offset": 0, "limit": 100, "counts": {"running": 2}, "meta": {}})
+	if str(desk.queue_panel._job_now.get("id", "")) != "dr" or not desk.queue_panel.summary.text.begins_with("1 running · 1 saving · 0 waiting"):
+		return "a picture that is only saved: %s / %s" % [desk.queue_panel._job_now.get("id", ""), desk.queue_panel.summary.text]
+	desk.queue_panel.on_queue(sample)
 	desk.queue_panel.on_progress({"status": "idle", "message": "ROUND 0 done"})
 	var before: Dictionary = desk.queue_panel._job_now
 	desk.queue_panel._job_now = {"id": "a", "kind": "edit", "label": "a job", "started": Time.get_unix_time_from_system() - 65.0}

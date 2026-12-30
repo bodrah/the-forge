@@ -1,6 +1,7 @@
 """HQ WebP export helpers."""
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -159,14 +160,54 @@ def delete_comfy_temp_image(cfg: dict, img_info: dict[str, str]) -> bool:
     return False
 
 
+def _with_exif(data: bytes, exif: bytes) -> bytes:
+    """The same WebP with this EXIF in it. The picture itself is copied as it is.
+
+    A WebP is a row of parts: name (4 bytes), length, content. EXIF is a part of
+    its own, behind the picture, and needs the head part VP8X that announces it."""
+    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise ValueError("not a WebP file")
+    parts, at = [], 12
+    end = 8 + int.from_bytes(data[4:8], "little")
+    while at + 8 <= end:
+        size = int.from_bytes(data[at + 4:at + 8], "little")
+        if at + 8 + size > len(data):
+            raise ValueError("the WebP file is cut off")
+        parts.append((data[at:at + 4], data[at + 8:at + 8 + size]))
+        at += 8 + size + size % 2
+    names = [n for n, _ in parts]
+    if names and names[0] == b"VP8X":
+        head = bytearray(parts.pop(0)[1])
+    elif names == [b"VP8L"] and parts[0][1][:1] == b"\x2f":
+        bits = int.from_bytes(parts[0][1][1:5], "little")       # width-1 (14 bits), height-1 (14), has alpha (1)
+        head = bytearray(10)
+        head[0] = 0x10 if bits >> 28 & 1 else 0
+        head[4:7] = (bits & 0x3FFF).to_bytes(3, "little")
+        head[7:10] = (bits >> 14 & 0x3FFF).to_bytes(3, "little")
+    elif names == [b"VP8 "] and parts[0][1][3:6] == b"\x9d\x01\x2a":              # not lossless
+        c, head = parts[0][1], bytearray(10)
+        head[4:7] = ((int.from_bytes(c[6:8], "little") & 0x3FFF) - 1).to_bytes(3, "little")
+        head[7:10] = ((int.from_bytes(c[8:10], "little") & 0x3FFF) - 1).to_bytes(3, "little")
+    else:
+        raise ValueError("another kind of WebP")
+    head[0] |= 0x08                                              # "there is EXIF"
+    parts = [p for p in parts if p[0] != b"EXIF"]
+    behind = next((i for i, p in enumerate(parts) if p[0] == b"XMP "), len(parts))
+    parts.insert(behind, (b"EXIF", exif))
+    body = b"WEBP" + b"".join(n + len(c).to_bytes(4, "little") + c + b"\0" * (len(c) % 2)
+                              for n, c in [(b"VP8X", bytes(head)), *parts])
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
 def embed_webp_meta(path: str | Path, meta: dict, cfg: dict | None = None) -> bool:
     """Stamp generation metadata into the WebP's EXIF so a lone file still
     tells you its seed/prompt (exiftool: ImageDescription) — SwarmUI-style.
-    Re-encodes with the configured webp settings (lossless default)."""
+    The picture is not packed again: that took as long as the first time (10 s,
+    40 s while ComfyUI draws) and gave the same file. Only a kind of WebP that
+    _with_exif does not know goes the old way."""
     try:
         p = Path(path)
-        img = Image.open(p)
-        img.load()
+        img = Image.open(p)             # (reads only the head of the file)
         exif = Image.Exif()
         exif[0x010E] = json.dumps(meta, ensure_ascii=False)  # ImageDescription
         exif[0x0131] = "PromptFactory"                        # Software
@@ -183,13 +224,25 @@ def embed_webp_meta(path: str | Path, meta: dict, cfg: dict | None = None) -> bo
             except Exception:  # noqa: BLE001
                 pass
         w = ((cfg or {}).get("output") or {}).get("webp") or {}
+        raw = exif.tobytes()
+        try:
+            new = _with_exif(p.read_bytes(), raw[6:] if raw[:6] == b"Exif\0\0" else raw)
+            with Image.open(io.BytesIO(new)) as look:
+                if look.size != img.size or not look.getexif().get(0x010E):
+                    raise ValueError("the details are not in the new file")
+        except Exception:  # noqa: BLE001
+            img.load()
+        else:
+            img.close()
+            p.write_bytes(new)
+            return True
         img.save(
             p,
             format="WEBP",
             lossless=bool(w.get("lossless", True)),
             quality=int(w.get("quality", 100)),
             method=int(w.get("method", 4)),
-            exif=exif.tobytes(),
+            exif=raw,
         )
         return True
     except Exception:
